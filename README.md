@@ -1,21 +1,31 @@
 # nokia-sr-skills
 
-A Claude Code skill plugin that teaches Claude how to inspect and operate Nokia's two SR network operating systems - **SR OS** (SROS) and **SR Linux** (SRL): telling the two apart, fetching the right YANG models on demand, reading the software version, understanding each NOS's config formats, and applying NETCONF / MD-CLI / gNMI behaviors. It also points to Nokia's `srpls` language server.
+A skill plugin for Claude Code and OpenCode that teaches the agent how to inspect and operate Nokia's two SR network operating systems - **SR OS** (SROS) and **SR Linux** (SRL): telling the two apart, fetching the right YANG models on demand, reading the software version, understanding each NOS's config formats, and applying NETCONF / MD-CLI / gNMI behaviors. It also points to Nokia's `srpls` language server.
 
 ## Install
+
+### Claude Code
 
 ```
 /plugin marketplace add antoinekh/nokia-sr-skills
 /plugin install nokia-sr-skills@antoinekh
 ```
 
-### Other harnesses
+### OpenCode
 
-OpenCode and other [Agent Skills](https://agentskills.io) harnesses do not install Claude Code plugins. Link the skill folder into one of their skill directories instead, for example for OpenCode:
+OpenCode 2.0.4 and later installs the plugin itself and registers the skill through its plugin API:
 
 ```
-mkdir -p ~/.config/opencode/skills
-ln -s "$PWD/skills/nokia-sr" ~/.config/opencode/skills/nokia-sr
+opencode plugin add github:antoinekh/nokia-sr-skills
+```
+
+### Other Agent Skills harnesses
+
+Harnesses that read the [Agent Skills](https://agentskills.io) layout install neither manifest. Link the skill folder into a skill directory they scan, for example `~/.agents/skills`:
+
+```
+mkdir -p ~/.agents/skills
+ln -s "$PWD/skills/nokia-sr" ~/.agents/skills/nokia-sr
 ```
 
 ## What it does
@@ -44,19 +54,27 @@ skills/nokia-sr/
     global/{detecting-nos,yang-models,yang-tooling,language-server}.md
     sros/{version-detection,config-format,operate}.md
     srlinux/{version-detection,config-format,operate}.md
+.claude-plugin/                 Claude Code marketplace and plugin manifests
+.opencode/plugins/nokia-sr.js   OpenCode plugin that registers the skill
+index.js                        Entrypoint for directory-form OpenCode installs
+package.json                    Entrypoint metadata for npm and git OpenCode installs
+tests/
+  test_ensure_yang.sh
+  test_opencode_plugin.mjs
 ```
 
 ## Tests
 
 ```
 bash tests/test_ensure_yang.sh
+node tests/test_opencode_plugin.mjs
 ```
 
-CI runs ShellCheck, this suite, the Agent Skills validator (`skills-ref validate`) and `claude plugin validate --strict` on every push and pull request.
+CI runs ShellCheck, both suites, the Agent Skills validator (`skills-ref validate`) and `claude plugin validate --strict` on every push and pull request.
 
 ## Releasing
 
-1. Bump `version` in `.claude-plugin/plugin.json` (the only place it is set: the marketplace entry takes it from there).
+1. Bump `version` in `.claude-plugin/plugin.json` and `package.json` (the marketplace entry takes its version from `plugin.json`).
 2. Move the `## Unreleased` entries of `CHANGELOG.md` into a new `## vX.Y.Z - <date>` block.
 3. Commit and tag `vX.Y.Z`.
 

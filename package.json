@@ -1,0 +1,26 @@
+{
+  "name": "nokia-sr-skills",
+  "version": "0.4.1",
+  "description": "Learn how to inspect and operate Nokia SR network OSes - SR OS (SROS) and SR Linux (SRL)",
+  "type": "module",
+  "main": ".opencode/plugins/nokia-sr.js",
+  "license": "MIT",
+  "homepage": "https://github.com/antoinekh/nokia-sr-skills",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/antoinekh/nokia-sr-skills.git"
+  },
+  "keywords": [
+    "nokia",
+    "sros",
+    "sr-os",
+    "sr-linux",
+    "srlinux",
+    "yang",
+    "netconf",
+    "md-cli",
+    "gnmi",
+    "networking",
+    "opencode-plugin"
+  ]
+}

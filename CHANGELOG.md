@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- OpenCode: `.opencode/plugins/nokia-sr.js` registers the skill through the plugin API, so `opencode plugin add github:antoinekh/nokia-sr-skills` installs it on OpenCode 2.0.4 and later. The README documents the install.
+- `package.json` and `index.js`: entrypoints for npm, git and directory-form OpenCode plugin installs.
+- `tests/test_opencode_plugin.mjs` checks the registered payload against the OpenCode `Skill.Info` contract; CI runs it.
+
 ## v0.4.1 - 2026-10-14
 
 ### Fixed
