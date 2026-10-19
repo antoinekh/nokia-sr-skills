@@ -1,6 +1,6 @@
 {
   "name": "nokia-sr-skills",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "description": "Learn how to inspect and operate Nokia SR network OSes - SR OS (SROS) and SR Linux (SRL)",
   "type": "module",
   "main": ".opencode/plugins/nokia-sr.js",
