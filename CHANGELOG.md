@@ -18,6 +18,7 @@
 
 - SR Linux `config-format.md`: SR OS flat lines do not begin with `configure ...`. SR OS MD-CLI has no `set` command (`Unknown element - 'set'`), and its `info full-context` lines start with `/configure ...`. Checked on an SR-SIM 26.3.R1 node.
 - `SKILL.md` table and README: list SR OS `info full-context`, the flat form that is valid input from any context. Checked on an SR-SIM 26.3.R1 node.
+- `detecting-nos.md`: the NOS signals are ranked (proof, strong, hint), and the agent asks when only hints are present or signals of one level disagree. The file suffix is a hint: srpls takes the NOS from it alone. SR OS quotes string list keys only. Checked on SR-SIM 26.3.R1, SR Linux 26.3.2 and the srpls source.
 
 ## v0.5.0 - 2026-10-19
 
