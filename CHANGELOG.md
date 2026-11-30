@@ -17,6 +17,7 @@
 ### Fixed
 
 - SR Linux `config-format.md`: SR OS flat lines do not begin with `configure ...`. SR OS MD-CLI has no `set` command (`Unknown element - 'set'`), and its `info full-context` lines start with `/configure ...`. Checked on an SR-SIM 26.3.R1 node.
+- `SKILL.md` table and README: list SR OS `info full-context`, the flat form that is valid input from any context. Checked on an SR-SIM 26.3.R1 node.
 
 ## v0.5.0 - 2026-10-19
 
