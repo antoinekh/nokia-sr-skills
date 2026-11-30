@@ -287,23 +287,31 @@ set_repo frobnos; assert_eq "set_repo unknown nos returns 2" "$?" "2"
   assert_eq "index: sros exit 0" "$rc" "0"
   assert_eq "index: stdout is only the release dir" "$out" "$HOME/.cache/nokia-sr/yang/sros/25.10.R4"
   index="$out/paths.csv"
-  assert_eq "index: header" "$(sed -n 1p "$index")" "path,flag,type,default,enum,if-feature"
-  assert_eq "index: config leaf with its default" "$(sed -n 2p "$index")" \
-    "/configure/router[router-name=*]/interface[interface-name=*]/admin-state,rw,admin-state,enable,,"
-  assert_eq "index: enum values" "$(sed -n 3p "$index")" \
-    "/configure/system/management-interface/configuration-mode,rw,enumeration,,classic|mixed|model-driven,"
-  assert_eq "index: state leaf flagged ro" "$(sed -n 5p "$index")" "/state/system/up-time,ro,uint64,,,"
-  assert_eq "index: a container with a leaf below is dropped" "$(sed -n 8p "$index")" \
-    "/system/information/version,ro,string,,,"
-  assert_eq "index: a default with a comma is quoted" "$(sed -n 7p "$index")" \
-    '/system/information/description,rw,string,"a, b",,'
+  assert_eq "index: header" "$(sed -n 1p "$index")" "path,flag,type,default,enum,if-feature,status"
+  assert_eq "index: config leaf with its default, a status in a grouping, comment or string ignored" \
+    "$(sed -n 2p "$index")" \
+    "/configure/router[router-name=*]/interface[interface-name=*]/admin-state,rw,admin-state,enable,,,"
+  assert_eq "index: a status on a list is found without the list keys" "$(sed -n 3p "$index")" \
+    "/configure/system/bluetooth/module[cpm-slot=*]/provisioned-identifier,rw,string,,,,obsolete"
+  assert_eq "index: a container status applies to its leaves" "$(sed -n 4p "$index")" \
+    "/configure/system/bluetooth/passkey,rw,string,123456,,,obsolete"
+  assert_eq "index: enum values, an enum status ignored" "$(sed -n 5p "$index")" \
+    "/configure/system/management-interface/configuration-mode,rw,enumeration,,classic|mixed|model-driven,,"
+  assert_eq "index: a choice status applies to its leaves" "$(sed -n 6p "$index")" \
+    "/configure/system/motd,rw,string,,,,deprecated"
+  assert_eq "index: state leaf flagged ro, with a quoted status" "$(sed -n 8p "$index")" \
+    "/state/system/up-time,ro,uint64,,,,deprecated"
+  assert_eq "index: a container with a leaf below is dropped" "$(sed -n 11p "$index")" \
+    "/system/information/version,ro,string,,,,"
+  assert_eq "index: a default with a comma is quoted" "$(sed -n 10p "$index")" \
+    '/system/information/description,rw,string,"a, b",,,'
   assert_eq "index: a tools container is kept when only the config tree has a leaf below it" \
-    "$(sed -n 9p "$index")" "/system/maintenance,tools,container,,,"
-  assert_eq "index: SR Linux tools leaves flagged tools" "$(sed -n 6p "$index")" \
-    "/system/configuration/confirmed-accept/persist-id,tools,string,,,"
-  assert_eq "index: a container with no leaf below is kept, with its if-feature" "$(sed -n 4p "$index")" \
-    "/interface[name=*]/subinterface[index=*]/vlan/encap/untagged,rw,container,,,srl_nokia-feat:bridged"
-  assert_eq "index: lists and OpenConfig nodes are dropped" "$(wc -l < "$index")" "10"
+    "$(sed -n 12p "$index")" "/system/maintenance,tools,container,,,,"
+  assert_eq "index: SR Linux tools leaves flagged tools" "$(sed -n 9p "$index")" \
+    "/system/configuration/confirmed-accept/persist-id,tools,string,,,,"
+  assert_eq "index: a container with no leaf below is kept, with its if-feature" "$(sed -n 7p "$index")" \
+    "/interface[name=*]/subinterface[index=*]/vlan/encap/untagged,rw,container,,,srl_nokia-feat:bridged,"
+  assert_eq "index: lists and OpenConfig nodes are dropped" "$(wc -l < "$index")" "13"
   tail -n +2 "$index" | LC_ALL=C sort -c 2>/dev/null && pass "index: rows sorted" \
     || fail "index: rows sorted" "unsorted" "sorted"
   grep -q -- "--file $out/YANG/nokia-combined/nokia-conf.yang --file $out/YANG/nokia-combined/nokia-state.yang" \
@@ -320,6 +328,19 @@ set_repo frobnos; assert_eq "set_repo unknown nos returns 2" "$?" "2"
     && pass "index: srlinux indexes the native modules" \
     || fail "index: srlinux indexes the native modules" "$(cat "$GNMIC_STUB_LOG")" "srl_nokia/models" )
 
+# index: an SR Linux status statement is not indexed, so the build says so
+( make_e2e_sandbox; export TAR_STUB_NOS="srlinux"
+  out=$(bash "$SUT" --no-index srlinux 25.10.3 2>/dev/null)
+  bash "$SUT" srlinux 25.10.3 > /dev/null 2> "$SANDBOX/err"
+  grep -q "status column" "$SANDBOX/err" && fail "index: no status note without srlinux statuses" "noted" "silent" \
+                                         || pass "index: no status note without srlinux statuses"
+  rm "$out/paths.csv"
+  printf 'module srl_nokia-old {\n  leaf old { status deprecated; type string; }\n}\n' \
+    > "$out/srlinux-yang-models/srl_nokia/models/system/srl_nokia-old.yang"
+  bash "$SUT" srlinux 25.10.3 > /dev/null 2> "$SANDBOX/err"
+  grep -q "the status column of $out/paths.csv is empty" "$SANDBOX/err" && pass "index: srlinux status statements noted" \
+    || fail "index: srlinux status statements noted" "$(cat "$SANDBOX/err")" "the status column ... is empty" )
+
 # index: without gnmic, Docker runs the pinned gnmic image on the release mounted at /yang
 ( make_e2e_sandbox; export TAR_STUB_NOS="srlinux"
   filter_path gnmic docker
@@ -328,7 +349,7 @@ set_repo frobnos; assert_eq "set_repo unknown nos returns 2" "$?" "2"
   export GNMIC_STUB="$SANDBOX/gnmic-stub" DOCKER_STUB_LOG="$SANDBOX/docker.log"
   out=$(bash "$SUT" srlinux 25.10.3 2> "$SANDBOX/err"); rc=$?
   assert_eq "index: docker exit 0" "$rc" "0"
-  assert_eq "index: docker builds the index" "$(sed -n 1p "$out/paths.csv")" "path,flag,type,default,enum,if-feature"
+  assert_eq "index: docker builds the index" "$(sed -n 1p "$out/paths.csv")" "path,flag,type,default,enum,if-feature,status"
   grep -q -- "run --rm -v $out:/yang:ro ghcr.io/openconfig/gnmic:" "$DOCKER_STUB_LOG" \
     && pass "index: docker mounts the release at /yang" \
     || fail "index: docker mounts the release at /yang" "$(cat "$DOCKER_STUB_LOG")" "-v $out:/yang:ro"
@@ -365,7 +386,8 @@ set_repo frobnos; assert_eq "set_repo unknown nos returns 2" "$?" "2"
 
 # index: a cached release without an index gets one, without a download
 ( make_e2e_sandbox
-  d="$HOME/.cache/nokia-sr/yang/sros/25.10.R4/YANG"; mkdir -p "$d"; printf 'module x { }\n' > "$d/x.yang"
+  # The tar stub writes the models of a release, as an earlier download did.
+  tar -C "$HOME/.cache/nokia-sr/yang/sros/25.10.R4"
   bash "$SUT" sros 25.10.R4 > /dev/null 2>&1
   [[ -s $HOME/.cache/nokia-sr/yang/sros/25.10.R4/paths.csv ]] \
     && pass "index: built for a cached release" || fail "index: built for a cached release" "missing" "present"
@@ -396,7 +418,7 @@ for format in none old; do
     [[ -s $GNMIC_STUB_LOG ]] && pass "index: rebuilt when the format is $format" \
                              || fail "index: rebuilt when the format is $format" "kept" "rebuilt"
     assert_eq "index: stale content replaced ($format)" "$(sed -n 1p "$out/paths.csv")" \
-      "path,flag,type,default,enum,if-feature"
+      "path,flag,type,default,enum,if-feature,status"
     assert_eq "index: format file rewritten ($format)" "$(cat "$out/paths.csv.format")" "$INDEX_FORMAT" )
 done
 

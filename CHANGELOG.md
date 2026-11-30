@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- **Status column in `paths.csv`.** Each SR OS path shows `deprecated` or `obsolete` when the node or a parent has that YANG status.
+
 ## v0.7.0 - 2026-11-30
 
 ### Added

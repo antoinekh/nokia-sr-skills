@@ -38,17 +38,19 @@ With gnmic 0.45.0 or newer (or Docker) and python3, the script also writes `path
 | `default` | The leaf's default. |
 | `enum` | The values of an inline `enumeration`, separated by `\|`. A typedef shows none: grep it in the `.yang` files. |
 | `if-feature` | The `if-feature` expressions of the node and its parents, joined by `and`. On an SR Linux device, `info from state system features` lists the features it has: the node exists when each expression holds (`srl-feat:sflow and not srl-feat:platform-imgmt`). |
+| `status` | SR OS only: `deprecated` (still works, but a later release can remove it) or `obsolete` (no longer supported), from the node or a parent; empty when current. SR Linux native models have no status statements: the build prints a note if a release adds one. |
 
 ```bash
 YANG=$("<skill-dir>/scripts/ensure-yang.sh" sros 25.10.R4)
 grep 'management-interface/configuration-mode,' "$YANG/paths.csv" | grep -v '^/configure/groups/'
-# /configure/system/management-interface/configuration-mode,rw,enumeration,,classic|mixed|model-driven,
+# /configure/system/management-interface/configuration-mode,rw,enumeration,,classic|mixed|model-driven,,
 
 YANG=$("<skill-dir>/scripts/ensure-yang.sh" srlinux 25.10.3)
 grep '^/system/information/version,' "$YANG/paths.csv"
-# /system/information/version,ro,string,,,
+# /system/information/version,ro,string,,,,
 ```
 
+- To list what a release no longer supports or can remove soon: `grep -E ',(deprecated|obsolete)$' "$YANG/paths.csv"`.
 - SR OS lines under `/configure/groups/group[name=*]/` repeat the tree for configuration groups. Add `| grep -v '^/configure/groups/'` unless you write groups.
 - For choices and mandatory nodes, see `pyang -f tree` in `yang-tooling.md`; for descriptions and ranges, grep the `.yang` files.
 - Without `paths.csv` (no gnmic 0.45.0 or newer and no Docker, no python3, or the build failed), use the grep recipes below.

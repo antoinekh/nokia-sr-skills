@@ -1,6 +1,6 @@
 # Offline YANG tooling: structure and data checks (pyang, yanglint)
 
-`ensure-yang.sh` gives the models of a pinned release, and its `paths.csv` gives each path with its type, default, enum values and features (see `yang-models.md`). Two tools cover what the index does not:
+`ensure-yang.sh` gives the models of a pinned release, and its `paths.csv` gives each path with its type, default, enum values, features and status (see `yang-models.md`). Two tools cover what the index does not:
 
 - **pyang** `-f tree` - the structure of a subtree: choices and their cases (settings that exclude each other), mandatory nodes, presence containers.
 - **yanglint** (CESNET libyang) - validate real config or state data against the models: it checks that a *value* is legal for its leaf.
@@ -66,7 +66,7 @@ docker run --rm -v "$SRL":/srl:ro -v "$PWD":/data ghcr.io/antoinekh/yanglint:lat
 
 | Goal | Tool |
 | ---- | ---- |
-| Find a node's full path, type, default, enum values, features | `paths.csv` (see `yang-models.md`) |
+| Find a node's full path, type, default, enum values, features, status | `paths.csv` (see `yang-models.md`) |
 | See which settings exclude each other, or are mandatory | `pyang -f tree --tree-path` |
 | Read a description, a range or a typedef's values | `grep -rn` in the model dir |
 | Validate config/state *values* against the model, offline | `yanglint` |

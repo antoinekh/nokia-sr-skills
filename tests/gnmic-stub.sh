@@ -1,7 +1,8 @@
 #!/bin/bash
 # Fake gnmic for offline tests. Prints a small `generate path --json` array whose nodes cover
 # each rule of the index: module prefixes, state and tools leaves, containers with and without
-# a leaf below, lists, enum values, a default with a comma, and an OpenConfig node.
+# a leaf below, lists, enum values, a default with a comma, an OpenConfig node, and SR OS
+# nodes that are current, deprecated or obsolete in the fake models.
 # Logs each invocation to $GNMIC_STUB_LOG.
 # $GNMIC_STUB_MODE=fail exits 1 like a parse error; =empty prints an empty array.
 # `gnmic version` prints $GNMIC_STUB_VERSION (default 0.45.0).
@@ -29,6 +30,12 @@ cat << 'EOF'
   {"path": "/configure/system/management-interface/configuration-mode",
    "path-with-prefix": "/nokia-conf:configure/system/management-interface/configuration-mode",
    "type": "enumeration", "enum-values": ["classic", "mixed", "model-driven"]},
+  {"path": "/configure/system/bluetooth/passkey",
+   "path-with-prefix": "/nokia-conf:configure/system/bluetooth/passkey", "type": "string", "default": "123456"},
+  {"path": "/configure/system/bluetooth/module[cpm-slot=*]/provisioned-identifier",
+   "path-with-prefix": "/nokia-conf:configure/system/bluetooth/module[cpm-slot=*]/provisioned-identifier",
+   "type": "string"},
+  {"path": "/configure/system/motd", "path-with-prefix": "/nokia-conf:configure/system/motd", "type": "string"},
   {"path": "/state/system/up-time", "path-with-prefix": "/nokia-state:state/system/up-time",
    "type": "uint64", "is-state": true},
   {"path": "/system/information", "path-with-prefix": "/srl_nokia-system:system/srl_nokia-system-info:information",

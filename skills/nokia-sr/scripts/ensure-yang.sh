@@ -9,7 +9,7 @@
 
 GITHUB_API="https://api.github.com/repos"
 # Bump when the content of paths.csv changes, so an index built by an older script is built again.
-INDEX_FORMAT=2
+INDEX_FORMAT=3
 # The index is checked with this gnmic release: it runs through Docker, and an older gnmic binary is not used.
 GNMIC_IMAGE="ghcr.io/openconfig/gnmic:0.45.0"
 # An SR OS index build holds about 1.2 GiB in gnmic, so only a few releases run at a time.
@@ -32,9 +32,11 @@ With several versions, up to 4 releases are fetched and indexed at the same time
 
 With gnmic 0.45.0 or newer (or Docker) and python3, it also writes
 <release dir>/paths.csv once per release: one line per leaf, and per container with no leaf below it
-(type container), as path,flag,type,default,enum,if-feature; flag is rw
-(config), ro (state) or tools (SR Linux tools), e.g.
-  /configure/system/management-interface/configuration-mode,rw,enumeration,,classic|mixed|model-driven,
+(type container), as path,flag,type,default,enum,if-feature,status; flag is rw
+(config), ro (state) or tools (SR Linux tools); status is deprecated or obsolete
+(SR OS only), empty when current, e.g.
+  /configure/system/management-interface/configuration-mode,rw,enumeration,,classic|mixed|model-driven,,
+  /configure/system/bluetooth/passkey,rw,string,123456,,,obsolete
 
 Arguments:
   nos      sros | srlinux
@@ -242,14 +244,70 @@ skip_index() {
   echo "warning: no paths.csv index for $1: $2; grep the .yang files instead" >&2
 }
 
-# to_index_csv <gnmic json> -> paths.csv on stdout.
+# to_index_csv <gnmic json> [<yang file>...] -> paths.csv on stdout.
 # A container with no leaf below it (such as an SR Linux vlan encap untagged) is a setting of its
 # own, so it stays in the index; every other container and list shows in the paths of its leaves.
+# The status column comes from the yang files, because gnmic does not print the YANG status.
 to_index_csv() {
-  python3 -I - "$1" << 'EOF'
+  python3 -I - "$@" << 'EOF'
 import csv
 import json
+import re
 import sys
+from dataclasses import dataclass, field
+
+# Comments and quoted strings are single tokens, so a brace or a semicolon inside a description is not a statement.
+TOKEN = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:[^"\\]|\\.)*"|\'[^\']*\'|[{};]|[^\s{};"\']+', re.S)
+DATA_NODES = {"container", "list", "leaf", "leaf-list"}
+# A choice or a case passes its status to the nodes below it, but it is not a step of their path.
+SCHEMA_NODES = {"choice", "case"}
+RANK = {"current": 0, "deprecated": 1, "obsolete": 2}
+
+
+@dataclass
+class Statement:
+    keyword: str
+    name: str
+    status: str = "current"
+    children: list["Statement"] = field(default_factory=list)
+
+
+def parse(text: str) -> Statement:
+    root = Statement("", "")
+    stack: list[Statement] = [root]
+    words: list[str] = []
+    for match in TOKEN.finditer(text):
+        token = match.group()
+        if token.startswith(("//", "/*")):
+            continue
+        if token == "{":
+            node = Statement(words[0] if words else "", words[1].strip("\"'") if len(words) > 1 else "")
+            stack[-1].children.append(node)
+            stack.append(node)
+            words = []
+        elif token == ";":
+            if len(words) > 1 and words[0] == "status":
+                stack[-1].status = words[1].strip("\"'")
+            words = []
+        elif token == "}":
+            stack.pop()
+            words = []
+        else:
+            words.append(token)
+    return root
+
+
+def collect_statuses(node: Statement, path: str, inherited: str, statuses: dict[str, str]) -> None:
+    status = max(node.status, inherited, key=RANK.__getitem__)
+    if node.keyword in DATA_NODES:
+        path = f"{path}/{node.name}"
+        if status != "current":
+            statuses[path] = status
+    elif node.keyword not in SCHEMA_NODES and node.keyword not in {"", "module", "submodule"}:
+        # A grouping, an augment or a typedef is not a data tree, and an enum status is not the status of its leaf.
+        return
+    for child in node.children:
+        collect_statuses(child, path, status, statuses)
 
 
 def flag_of(node: dict) -> str:
@@ -262,6 +320,11 @@ def flag_of(node: dict) -> str:
 # gnmic also prints the top-level nodes of imported OpenConfig modules, which are not native paths.
 nodes: list[dict] = [node for node in json.load(open(sys.argv[1]))
                      if node["path-with-prefix"].startswith(("/nokia-", "/srl_nokia-"))]
+# Keyed by the path without list keys, the way the yang files nest the nodes.
+statuses: dict[str, str] = {}
+for yang_file in sys.argv[2:]:
+    with open(yang_file) as yang:
+        collect_statuses(parse(yang.read()), "", "current", statuses)
 has_leaf: set[tuple[bool, str]] = set()
 for node in nodes:
     if not node["type"].startswith("["):
@@ -280,9 +343,10 @@ for node in nodes:
     else:
         node_type = node["type"]
     rows.append([node["path"], flag, node_type, node.get("default", ""),
-                 "|".join(node.get("enum-values", [])), " and ".join(node.get("if-features", []))])
+                 "|".join(node.get("enum-values", [])), " and ".join(node.get("if-features", [])),
+                 statuses.get(re.sub(r"\[[^\]]*\]", "", node["path"]), "")])
 out = csv.writer(sys.stdout, lineterminator="\n")
-out.writerow(["path", "flag", "type", "default", "enum", "if-feature"])
+out.writerow(["path", "flag", "type", "default", "enum", "if-feature", "status"])
 # gnmic prints a config node and a tools node of the same path in either order; sorting keeps builds identical.
 out.writerows(sorted(rows))
 EOF
@@ -322,21 +386,27 @@ build_index() {
     echo "note: no paths.csv index for $dir: python3 is not installed" >&2
     return 0
   fi
-  local -a models
+  local -a models status_files=()
   case $nos in
     sros)
       models=(--dir "$root/YANG" --file "$root/YANG/nokia-combined/nokia-conf.yang"
         --file "$root/YANG/nokia-combined/nokia-state.yang")
+      # The combined modules hold no grouping or augment, so their nesting gives each node's path.
+      status_files=("$dir/YANG/nokia-combined/nokia-conf.yang" "$dir/YANG/nokia-combined/nokia-state.yang")
       ;;
     srlinux)
       models=(--dir "$root/srlinux-yang-models" --file "$root/srlinux-yang-models/srl_nokia/models")
+      # Statuses inside SR Linux groupings and augments need a YANG compiler to place them, so they are not indexed.
+      if grep -rqsE --include='*.yang' 'status +"?(deprecated|obsolete)' "$dir/srlinux-yang-models/srl_nokia"; then
+        echo "note: the status column of $index is empty, but srl_nokia models have status statements: grep them in the .yang files" >&2
+      fi
       ;;
   esac
   local json="$index.json.$$" tmp="$index.tmp.$$" err="$index.err.$$"
   remove_on_exit "$json" "$tmp" "$err"
   echo "note: building $index ($note)" >&2
   if ! { "${gnmic[@]}" generate path "${models[@]}" --json --types --with-non-leaves > "$json" 2> "$err" \
-      && to_index_csv "$json" > "$tmp" 2>> "$err" \
+      && to_index_csv "$json" "${status_files[@]}" > "$tmp" 2>> "$err" \
       && (( $(wc -l < "$tmp") > 1 )) \
       && mv "$tmp" "$index" \
       && printf '%s\n' "$INDEX_FORMAT" > "$index.format"; }; then

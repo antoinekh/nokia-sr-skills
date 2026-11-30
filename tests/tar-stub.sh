@@ -35,7 +35,60 @@ case "${TAR_STUB_NOS:-sros}" in
   *)
     sub="$dir/YANG/nokia-combined"
     mkdir -p "$sub"
-    printf 'module nokia-conf { }\n' > "$sub/nokia-conf.yang"
+    # One status for each rule of the index: on a container, on a choice, on an enum, in a grouping,
+    # in a comment and in a quoted string.
+    cat > "$sub/nokia-conf.yang" << 'EOF'
+module nokia-conf {
+  container configure {
+    description "A brace { and a status obsolete; in a string";
+    // status obsolete; in a comment
+    list router {
+      key "router-name";
+      list interface {
+        key "interface-name";
+        leaf admin-state { type string; }
+      }
+    }
+    container system {
+      container management-interface {
+        leaf configuration-mode {
+          type enumeration {
+            enum classic { status obsolete; }
+            enum mixed;
+            enum model-driven;
+          }
+        }
+      }
+      container bluetooth {
+        status obsolete;
+        leaf passkey { type string; }
+        list module {
+          key "cpm-slot";
+          leaf provisioned-identifier { type string; }
+        }
+      }
+      choice banner {
+        status deprecated;
+        case text {
+          leaf motd { type string; }
+        }
+      }
+    }
+  }
+  grouping admin-state {
+    leaf admin-state { status obsolete; type string; }
+  }
+}
+EOF
+    cat > "$sub/nokia-state.yang" << 'EOF'
+module nokia-state {
+  container state {
+    container system {
+      leaf up-time { status "deprecated"; type uint64; }
+    }
+  }
+}
+EOF
     ;;
 esac
 exit 0
