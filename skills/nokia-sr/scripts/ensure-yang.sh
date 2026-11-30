@@ -23,8 +23,9 @@ matching GitHub release tarball only if missing. Prints the local YANG release
 directory on stdout (grep it recursively).
 
 With pyang on PATH, it also writes <release dir>/paths.csv once per release:
-one line per leaf (path,flag,type,default), with list keys in the path and no
-module prefixes; flag is rw (config), ro (state) or tools (SR Linux tools), e.g.
+one line per leaf, and per container with no leaf below it (type container),
+as path,flag,type,default, with list keys in the path and no module prefixes;
+flag is rw (config), ro (state) or tools (SR Linux tools), e.g.
   /configure/router[router-name]/interface[interface-name]/admin-state,rw,...
 
 Arguments:
@@ -205,6 +206,32 @@ fetch_yang() {
   return 1
 }
 
+# A container with no leaf below it (such as an SR Linux vlan encap untagged) is a setting of its
+# own, so it stays in the index; every other container already shows in the paths of its leaves.
+keep_leaves_and_leafless_containers() {
+  awk -F, '
+    NR == 1 { print "xpath,flag,type,default"; next }
+    {
+      n++
+      path[n] = $1; keyword[n] = $2
+      rest[n] = substr($0, length($1) + length($2) + 3)
+      if ($2 != "container") {
+        parent = $1
+        while (sub(/\/[^\/]*$/, "", parent) && parent != "") has_leaf[parent] = 1
+      }
+    }
+    END {
+      for (i = 1; i <= n; i++) {
+        if (keyword[i] != "container") {
+          print path[i] "," rest[i]
+        } else if (!(path[i] in has_leaf)) {
+          split(rest[i], column, ",")
+          print path[i] "," column[1] ",container,"
+        }
+      }
+    }'
+}
+
 # A grep on the .yang files finds a leaf but not its parents; this index gives each leaf's full path.
 build_index() {
   local nos=$1 dir=$2
@@ -247,10 +274,12 @@ build_index() {
   echo "note: building $index (once per release, up to a minute)" >&2
   # pyang writes CSV with \r\n line ends. SR Linux tools trees reuse the config root names (/system),
   # so their flag must say tools before the module prefixes come off the path column.
-  if pyang "${search[@]}" -f flatten --flatten-keys-in-xpath --flatten-flag --flatten-type \
-      --flatten-default --flatten-filter-keyword=leaf --flatten-filter-keyword=leaf-list \
+  if pyang "${search[@]}" -f flatten --flatten-keys-in-xpath --flatten-keyword --flatten-flag \
+      --flatten-type --flatten-default --flatten-filter-keyword=leaf \
+      --flatten-filter-keyword=leaf-list --flatten-filter-keyword=container \
       "${modules[@]}" 2> /dev/null \
-      | sed -E 's#\r$##; s#^(/srl_nokia-tools-[^,]*),[^,]*,#\1,tools,#; :a; s#^([^,]*)/[A-Za-z0-9_.-]+:#\1/#; ta' > "$tmp" \
+      | sed -E 's#\r$##; s#^(/srl_nokia-tools-[^,]*,[^,]*),[^,]*,#\1,tools,#; :a; s#^([^,]*)/[A-Za-z0-9_.-]+:#\1/#; ta' \
+      | keep_leaves_and_leafless_containers > "$tmp" \
       && (( $(wc -l < "$tmp") > 1 )); then
     mv "$tmp" "$index"
   else

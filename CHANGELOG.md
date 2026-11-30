@@ -4,7 +4,7 @@
 
 ### Added
 
-- `ensure-yang.sh`: with `pyang` installed, it writes `paths.csv` in the release directory, so one grep gives the full path of a leaf: one line per leaf (`path,flag,type,default`), with the list keys and without module prefixes. `flag` is `rw`, `ro` or `tools` (SR Linux). Checked on SR OS 22.10.R1 and 26.3.R1, SR Linux 25.10.3 and 26.3.1.
+- `ensure-yang.sh`: with `pyang` installed, it writes `paths.csv` in the release directory, so one grep gives the full path of a leaf: one line per leaf, and per container with no leaf below it (`path,flag,type,default`), with the list keys and without module prefixes. `flag` is `rw`, `ro` or `tools` (SR Linux). Checked on SR OS 22.10.R1 and 26.3.R1, SR Linux 25.10.3 and 26.3.1.
 
 ### Changed
 

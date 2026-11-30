@@ -279,6 +279,11 @@ set_repo frobnos; assert_eq "set_repo unknown nos returns 2" "$?" "2"
   assert_eq "index: augment prefixes removed" "$(sed -n 3p "$index")" "/system/information/version,ro,string,"
   assert_eq "index: SR Linux tools leaves flagged tools" "$(sed -n 4p "$index")" \
     "/system/configuration/confirmed-accept/persist-id,tools,string,"
+  assert_eq "index: a container with no leaf below is kept" "$(sed -n 5p "$index")" \
+    "/interface[name]/vlan/encap/untagged,rw,container,"
+  assert_eq "index: a container with a leaf below is dropped, a default with a comma is kept" \
+    "$(sed -n 6p "$index")" '/system/information/description,ro,string,"a, b"'
+  assert_eq "index: line count" "$(wc -l < "$index")" "6"
   grep -q -- "nokia-combined/nokia-conf.yang .*nokia-combined/nokia-state.yang" "$PYANG_STUB_LOG" \
     && pass "index: sros indexes the conf and state trees" \
     || fail "index: sros indexes the conf and state trees" "$(cat "$PYANG_STUB_LOG")" "conf and state modules" )

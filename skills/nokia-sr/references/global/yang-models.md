@@ -18,7 +18,7 @@ It prints the local YANG release directory on stdout. Cache location:
 
 ## Path index (`paths.csv`)
 
-When `pyang` is installed (`uv tool install pyang`), the script also writes `paths.csv` in the release directory, once per release. It has one line per leaf of the native models (SR OS `nokia-conf` and `nokia-state`; SR Linux `srl_nokia`; not OpenConfig), with the columns `path,flag,type,default`. The path holds the list keys and no module prefixes, so it reads like an MD-CLI or gNMI path. `flag` is `rw` for config, `ro` for state, and `tools` for an SR Linux tools leaf: its path reuses a config root such as `/system`, but it is a `tools` command in the CLI and the `tools` datastore in JSON-RPC.
+When `pyang` is installed (`uv tool install pyang`), the script also writes `paths.csv` in the release directory, once per release. It has one line per leaf of the native models (SR OS `nokia-conf` and `nokia-state`; SR Linux `srl_nokia`; not OpenConfig), with the columns `path,flag,type,default`. A container with no leaf below it is a setting of its own, so it also has a line, with the type `container`: for example `/interface[name]/subinterface[index]/vlan/encap/untagged,rw,container,`. The path holds the list keys and no module prefixes, so it reads like an MD-CLI or gNMI path. `flag` is `rw` for config, `ro` for state, and `tools` for an SR Linux tools leaf: its path reuses a config root such as `/system`, but it is a `tools` command in the CLI and the `tools` datastore in JSON-RPC.
 
 Look up a full path here first: a grep on the `.yang` files finds a leaf, but not its parents.
 
