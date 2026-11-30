@@ -49,7 +49,7 @@ Run `info` from a context to scope output, e.g. from `network-instance default`,
 
 ## Header directives (language server)
 
-srpls reads `# version=` on line 1 only, and `# platform=` in the first 5 lines (comment prefixes are `#`, `//`, `!`):
+srpls reads `# version=` on line 1 only, and `# platform=` in the first 5 lines:
 
 ```
 # version=25.10.3
