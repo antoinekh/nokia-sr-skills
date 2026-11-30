@@ -14,6 +14,10 @@
 - `plugin.json`, `marketplace.json` and `package.json` share one description.
 - `SKILL.md` description: the skill now loads for any SR OS or SR Linux task, not only when the agent thinks it must look something up, so the "never answer from memory" rule reaches it. It also names config and template authoring, and the tokens that identify each NOS (TiMOS, MD-CLI, sr_cli, pySROS, platforms).
 
+### Fixed
+
+- SR Linux `config-format.md`: SR OS flat lines do not begin with `configure ...`. SR OS MD-CLI has no `set` command (`Unknown element - 'set'`), and its `info full-context` lines start with `/configure ...`. Checked on an SR-SIM 26.3.R1 node.
+
 ## v0.5.0 - 2026-10-19
 
 ### Added

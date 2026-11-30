@@ -28,7 +28,7 @@ set / network-instance default protocols bgp autonomous-system 65000
 set / network-instance default protocols bgp router-id 10.0.0.1
 ```
 
-Each line begins with `set /` followed by the complete path to a leaf. Best for `grep`, diffing, and automation. Flat output is itself valid input: paste/load it back to recreate the config. (This `set /` prefix is the SR Linux flat marker - contrast SR OS, whose flat lines begin with `configure ...`.)
+Each line begins with `set /` followed by the complete path to a leaf. Best for `grep`, diffing, and automation. Flat output is itself valid input: paste/load it back to recreate the config. (This `set /` prefix is the SR Linux flat marker. SR OS MD-CLI has no `set` command; its `info full-context` lines start with `/configure ...`, see `../sros/config-format.md`.)
 
 ## Structured
 
