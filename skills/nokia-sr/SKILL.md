@@ -5,22 +5,17 @@ description: "Nokia network operating systems (NOS): SR OS (SROS, TiMOS, MD-CLI,
 
 # Nokia SR (SR OS & SR Linux) router skill
 
-Helps you inspect and operate Nokia's two network operating systems:
-
-- **SR OS** (SROS) - the classic 7750 SR / 7250 IXR / 7950 XRS TiMOS-based OS.
-- **SR Linux** (SRL) - the newer Linux-based, fully YANG-modelled OS.
-
-They share concepts (YANG-driven config, NETCONF/gNMI) but differ in CLI, config syntax, models, and tooling. Work in this order, loading the one reference you need.
+Work through the steps in order, and load only the reference you need.
 
 ## Step 1: Which NOS is it?
 
 If you don't already know, identify SR OS vs SR Linux first - it decides every later step (models, CLI, syntax). See `references/global/detecting-nos.md`.
 
-**If detection is inconclusive or you are not sure, stop and ask the user to confirm which NOS it is** rather than guessing - picking the wrong NOS sends you to the wrong models, CLI, and syntax.
+**When the signals are missing or conflict, ask the user which NOS it is, and wait for the answer** - the wrong NOS sends you to the wrong models, CLI, and syntax.
 
 ## Step 2: Get the release, then the YANG models
 
-**Rule for any config / "how do I X" question (e.g. "how do I configure X on SR OS?"): do not answer from memory.** First ask the user for the software version (or confirm it from the device/config), then verify the exact paths, keywords, and syntax against the YANG models for *that* version before giving an answer. Paths are case-sensitive and version-dependent, so an answer that is not checked against the pinned models is a guess.
+**Answer every config / "how do I X" question (e.g. "how do I configure X on SR OS?"), and write every filter or template, from the YANG models of the device's release.** First ask the user for the software version (or confirm it from the device/config), then verify the exact paths, keywords, and syntax against the YANG models for *that* version before giving an answer. Paths are case-sensitive and change between releases, so only the pinned models give a reliable answer.
 
 The check is done when every path, keyword and enum value in your answer is found in the pinned models: the path in `paths.csv` (or the `.yang` files), the enum value in the `.yang` file. End the answer with one line that names the release and what you checked, for example `Checked against SR OS 25.10.R4 YANG: /configure/system/management-interface/configuration-mode`. Name in that line any part that the models do not hold, such as a `show` command, so the user knows it is not checked.
 
@@ -69,11 +64,8 @@ SR OS needs an explicit revision (`25.10.R4`, not bare `25.10`); SR Linux needs 
 | Understand SR Linux config (braced vs `set` flat, platform) | `references/srlinux/config-format.md` |
 | Operate over gNMI / JSON-RPC / CLI | `references/srlinux/operate.md` |
 
-## Key reminders
+## Before you act
 
-- Identify the NOS before anything else; SR OS and SR Linux share almost no CLI or model names.
-- For any config or "how do I X" question: ask for the version first, then verify against the YANG model for that version before answering - never answer from memory.
-- Pin the YANG release to the device's actual version before writing filters or templates.
-- Before proposing a `commit`, always propose running the compare/diff first to confirm the change: SR OS `compare /configure` / `md-compare`, SR Linux `diff` / `commit validate`. See each NOS's operate reference.
-- SR OS only: check configuration-mode (`classic` / `mixed` / `model-driven`) before NETCONF candidate edits, and set `nc:operation` explicitly. See `references/sros/operate.md`.
-- Both NOSes have a flat config form that is valid input: SR Linux `info flat` (`set / ...` lines); SR OS `info full-context` (`/configure ...` lines), because SR OS `info flat` is relative to the current context.
+- Before a commit: "Compare before you commit" in `references/sros/operate.md` or `references/srlinux/operate.md`.
+- Before an SR OS NETCONF edit: "Configuration mode" and "NETCONF quirks" in `references/sros/operate.md`.
+- Before you give config as commands to paste: "Full context" in `references/sros/config-format.md`, or "Flat" in `references/srlinux/config-format.md`.

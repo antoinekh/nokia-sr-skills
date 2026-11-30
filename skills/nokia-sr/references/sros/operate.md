@@ -97,7 +97,7 @@ State is not a datastore: `info from` accepts only `candidate`, `running`, `base
 - Give the absolute path to `info`, from any context: `info /state router "Base" bgp statistics routes-per-family evpn`.
 - Enter the context, then run `info`: `/state router "Base" bgp statistics routes-per-family evpn`, then `info`.
 
-The YANG models do not define `show` commands, so their keywords can differ from the YANG names: the EVPN inclusive multicast routes are `show router bgp routes evpn incl-mcast` (26.3.R1), and `inclusive-mcast` fails with "Unknown element". Do not guess a `show` keyword: type `?` after the command on the device to list the keywords, or ask the user to do it.
+The YANG models do not define `show` commands, so their keywords can differ from the YANG names: the EVPN inclusive multicast routes are `show router bgp routes evpn incl-mcast` (26.3.R1), and `inclusive-mcast` fails with "Unknown element". Take each `show` keyword from the device: type `?` after the command to list the keywords, or ask the user to do it.
 
 ### Compare before you commit
 

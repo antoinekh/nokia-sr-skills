@@ -69,6 +69,6 @@ Has srl_nokia-* paths OR *.srl.cfg OR network-instance/ethernet-1/N OR version M
 
 ## When unsure, ask
 
-If none of the signals above are present, or they conflict (e.g. a stray file name vs the config body), **do not guess the NOS** - ask the user to confirm whether it is SR OS or SR Linux. The wrong choice sends every later step (models, CLI, syntax) down the wrong path, so a one-line confirmation is cheaper than redoing the work.
+If none of the signals above are present, or they conflict (e.g. a stray file name vs the config body), **ask the user to confirm whether it is SR OS or SR Linux, and wait for the answer**. The wrong choice sends every later step (models, CLI, syntax) down the wrong path, so a one-line confirmation is cheaper than redoing the work.
 
 Once identified, continue with that NOS's version-detection reference, then fetch its YANG models (`references/global/yang-models.md`).
