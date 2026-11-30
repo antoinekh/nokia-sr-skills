@@ -16,6 +16,14 @@ It prints the local YANG release directory on stdout. Cache location:
 1. `$NOKIA_SR_YANG_DIR` if set (explicit override)
 2. otherwise `${XDG_CACHE_HOME:-~/.cache}/nokia-sr/yang/<nos>/<version>`
 
+To find the release where a path changed, give several versions in one call. The script fetches up to 4 releases at the same time and prints one directory per line, in argument order. It exits 1 if one release fails, and still prints the others. Add `--no-index` to skip `paths.csv` when you only grep the `.yang` files: an SR OS release then takes about 4 s instead of up to 20 s. Check the newest and the oldest release first, and add releases between them only when the result differs:
+
+```bash
+"<skill-dir>/scripts/ensure-yang.sh" --no-index sros 22.10.R1 latest | while read -r dir; do
+  printf '%s: %s\n' "${dir##*/}" "$(grep -c 'status obsolete' "$dir/YANG/nokia-submodule/nokia-conf-system-bluetooth.yang")"
+done
+```
+
 ## Path index (`paths.csv`)
 
 With gnmic 0.45.0 or newer (or Docker) and python3, the script also writes `paths.csv` in the release directory, once per release. It has one line per leaf of the native models (SR OS `nokia-conf` and `nokia-state`; SR Linux `srl_nokia`; not OpenConfig), and one line per container with no leaf below it, type `container`: a setting of its own, such as `/interface[name=*]/subinterface[index=*]/vlan/encap/untagged`. Look up a full path here first: a grep on the `.yang` files finds a leaf, but not its parents.

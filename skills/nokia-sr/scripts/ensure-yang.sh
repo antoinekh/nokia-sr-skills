@@ -4,7 +4,7 @@
 #
 # Downloads the matching release as a GitHub tarball - the same source the
 # srpls language server / vscode-sr extension use - and caches it locally.
-# Prints the local YANG release directory on stdout (grep it recursively).
+# Prints each local YANG release directory on stdout (grep it recursively).
 # With gnmic 0.45.0 or newer (or Docker) and python3, also writes <release dir>/paths.csv.
 
 GITHUB_API="https://api.github.com/repos"
@@ -12,6 +12,8 @@ GITHUB_API="https://api.github.com/repos"
 INDEX_FORMAT=2
 # The index is checked with this gnmic release: it runs through Docker, and an older gnmic binary is not used.
 GNMIC_IMAGE="ghcr.io/openconfig/gnmic:0.45.0"
+# An SR OS index build holds about 1.2 GiB in gnmic, so only a few releases run at a time.
+MAX_JOBS=4
 CURL_OPTS=(-fsSL --retry 3 -H "Accept: application/vnd.github+json" -A "nokia-sr-skill")
 # Unauthenticated api.github.com allows only 60 requests/hour per IP; a token lifts that.
 if [[ -n ${GITHUB_TOKEN:-${GH_TOKEN:-}} ]]; then
@@ -20,11 +22,12 @@ fi
 
 usage() {
   cat << 'EOF'
-Usage: ensure-yang.sh <nos> <version>
+Usage: ensure-yang.sh [--no-index] <nos> <version>...
 
 Make Nokia SR YANG models available locally: check the cache and download the
 matching GitHub release tarball only if missing. Prints the local YANG release
-directory on stdout (grep it recursively).
+directory on stdout (grep it recursively), one line per release, in argument order.
+With several versions, up to 4 releases are fetched and indexed at the same time.
 
 With gnmic 0.45.0 or newer (or Docker) and python3, it also writes
 <release dir>/paths.csv once per release: one line per leaf, and per container with no leaf below it
@@ -39,6 +42,8 @@ Arguments:
            either:  latest                resolve the newest release from GitHub
 
 Options:
+  --no-index  Do not build paths.csv: for a grep on the .yang files only. A release
+              takes about 4 s instead of up to 20 s. An existing paths.csv is kept.
   -h, --help  Show this help and exit.
 
 Environment:
@@ -50,10 +55,16 @@ Sources:
   sros    -> github.com/nokia/7x50_YangModels      tag sros_<mm>.r<n>
   srlinux -> github.com/nokia/srlinux-yang-models  tag v<maj>.<min>.<patch>
 
+Exit status:
+  0  every release is available
+  1  a release could not be fetched; the directories of the others are still printed
+  2  bad arguments; nothing is fetched
+
 Examples:
   ensure-yang.sh sros 25.10.R4
   ensure-yang.sh srlinux 25.10.3
   ensure-yang.sh sros latest
+  ensure-yang.sh --no-index sros 22.10.R1 24.10.R1 latest
 EOF
 }
 
@@ -332,33 +343,130 @@ build_index() {
   keep_on_exit
 }
 
+# ensure_release <nos> <version> <yes|no> -> makes one release available from the cache or a download,
+# then builds its index if the third argument is yes. Prints nothing on stdout. Returns 1 if the models are not available.
+ensure_release() {
+  local nos=$1 index=$3
+  local CANON_VER REF dir manual
+  normalize_version "$nos" "$2"
+  if ! dir=$(find_existing_yang "$nos"); then
+    manual="curl -fsSL $GITHUB_API/$REPO/tarball/$REF -o /tmp/yang.tar.gz && mkdir -p $(version_dir "$nos") && tar -xz --strip-components=1 -f /tmp/yang.tar.gz -C $(version_dir "$nos")"
+    if ! command -v curl > /dev/null 2>&1 || ! command -v tar > /dev/null 2>&1; then
+      echo "error: need both 'curl' and 'tar'. Install them, or fetch manually:" >&2
+      echo "  $manual" >&2
+      return 1
+    fi
+    if ! dir=$(fetch_yang "$nos"); then
+      echo "error: failed to fetch $nos YANG for ${CANON_VER} (tag $REF). Check that the tag exists in https://github.com/$REPO/tags, or fetch manually:" >&2
+      echo "  $manual" >&2
+      return 1
+    fi
+  fi
+  if [[ $index == "yes" ]]; then
+    build_index "$nos" "$dir"
+  fi
+}
+
+# descendants <pid> -> prints the pid of every process below the given one.
+descendants() {
+  local child
+  for child in $(pgrep -P "$1"); do
+    printf '%s\n' "$child"
+    descendants "$child"
+  done
+}
+
+# stop_jobs <status> -> stops the running release jobs, waits for their cleanup, and exits with the status.
+stop_jobs() {
+  trap '' INT TERM
+  local -a tree=()
+  local pid
+  for pid in "${JOB_PIDS[@]}"; do
+    tree+=("$pid")
+    mapfile -t -O "${#tree[@]}" tree < <(descendants "$pid")
+  done
+  # A shell runs its cleanup trap only when its foreground command ends, so curl and gnmic get the signal too.
+  kill -TERM "${tree[@]}" 2> /dev/null || true
+  wait
+  exit "$1"
+}
+
+# ensure_releases <nos> <yes|no> <canonical version>... -> runs ensure_release for each version, MAX_JOBS at a time,
+# and prints the directory of each available release in argument order. Returns 1 if a release is not available.
+ensure_releases() {
+  local nos=$1 index=$2
+  shift 2
+  local -a versions=("$@")
+  local -a ready=()
+  local start i rc=0 CANON_VER
+  JOB_PIDS=()
+  trap 'stop_jobs 130' INT
+  trap 'stop_jobs 143' TERM
+  for (( start = 0; start < ${#versions[@]}; start += MAX_JOBS )); do
+    JOB_PIDS=()
+    for CANON_VER in "${versions[@]:start:MAX_JOBS}"; do
+      # The trap makes a job wait for the cleanup of its download subshell before it exits.
+      ( trap 'exit 143' TERM; ensure_release "$nos" "$CANON_VER" "$index" ) &
+      JOB_PIDS+=("$!")
+    done
+    for i in "${!JOB_PIDS[@]}"; do
+      if wait "${JOB_PIDS[i]}"; then
+        ready+=("${versions[start + i]}")
+      else
+        rc=1
+      fi
+    done
+  done
+  JOB_PIDS=()
+  trap - INT TERM
+  for CANON_VER in "${ready[@]}"; do
+    version_dir "$nos"
+  done
+  return "$rc"
+}
+
 main() {
   set -euo pipefail
-  case ${1:-} in
-    -h|--help) usage; exit 0 ;;
-  esac
-  local nos=${1:-} version=${2:-}
-  if [[ -z $nos || -z $version ]]; then
+  local index=yes arg
+  local -a args=()
+  for arg in "$@"; do
+    case $arg in
+      -h|--help) usage; exit 0 ;;
+      --no-index) index=no ;;
+      -*) echo "error: unknown option '$arg'" >&2; usage >&2; exit 2 ;;
+      *) args+=("$arg") ;;
+    esac
+  done
+  if (( ${#args[@]} < 2 )); then
     usage >&2
     exit 2
   fi
+  local nos=${args[0]}
   if ! set_repo "$nos"; then
     echo "error: unknown nos '$nos' (expected 'sros' or 'srlinux')" >&2
     exit 2
   fi
 
-  if [[ ${version,,} == "latest" ]]; then
-    local latest
-    latest=$(resolve_latest "$nos") || { echo "error: could not resolve latest $nos version (network/API issue?)" >&2; exit 1; }
-    version=$latest
-  fi
-
-  local rc=0
-  normalize_version "$nos" "$version" || rc=$?
-  if (( rc != 0 )); then
-    echo "error: cannot parse $nos version '$version' (sros needs MAJOR.MINOR.Rn e.g. 25.10.R4; srlinux needs MAJOR.MINOR.PATCH e.g. 25.10.3)" >&2
-    exit 2
-  fi
+  local version latest="" rc
+  local -a versions=()
+  for version in "${args[@]:1}"; do
+    if [[ ${version,,} == "latest" ]]; then
+      if [[ -z $latest ]]; then
+        latest=$(resolve_latest "$nos") || { echo "error: could not resolve latest $nos version (network/API issue?)" >&2; exit 1; }
+      fi
+      version=$latest
+    fi
+    rc=0
+    normalize_version "$nos" "$version" || rc=$?
+    if (( rc != 0 )); then
+      echo "error: cannot parse $nos version '$version' (sros needs MAJOR.MINOR.Rn e.g. 25.10.R4; srlinux needs MAJOR.MINOR.PATCH e.g. 25.10.3)" >&2
+      exit 2
+    fi
+    # Two jobs on one release would race on its cache directory.
+    if [[ " ${versions[*]} " != *" $CANON_VER "* ]]; then
+      versions+=("$CANON_VER")
+    fi
+  done
 
   resolve_cache_dir
   # Guard the rm -rf in fetch_yang: only ever operate under an absolute, non-root cache dir.
@@ -367,31 +475,9 @@ main() {
     exit 2
   fi
 
-  local existing
-  if existing=$(find_existing_yang "$nos"); then
-    build_index "$nos" "$existing"
-    printf '%s\n' "$existing"
-    exit 0
-  fi
-
-  local manual
-  manual="curl -fsSL $GITHUB_API/$REPO/tarball/$REF -o /tmp/yang.tar.gz && mkdir -p $(version_dir "$nos") && tar -xz --strip-components=1 -f /tmp/yang.tar.gz -C $(version_dir "$nos")"
-  if ! command -v curl > /dev/null 2>&1 || ! command -v tar > /dev/null 2>&1; then
-    echo "error: need both 'curl' and 'tar'. Install them, or fetch manually:" >&2
-    echo "  $manual" >&2
+  if ! ensure_releases "$nos" "$index" "${versions[@]}"; then
     exit 1
   fi
-
-  local result
-  if result=$(fetch_yang "$nos"); then
-    build_index "$nos" "$result"
-    printf '%s\n' "$result"
-    exit 0
-  fi
-
-  echo "error: failed to fetch $nos YANG for ${CANON_VER} (tag $REF). Check that the tag exists in https://github.com/$REPO/tags, or fetch manually:" >&2
-  echo "  $manual" >&2
-  exit 1
 }
 
 # Run main only when executed directly, so tests can source pure functions.

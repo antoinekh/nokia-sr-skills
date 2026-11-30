@@ -453,6 +453,107 @@ for mode in fail empty; do
                        || fail "index: gnmic $mode leaves no index file" "$leftover" "none" )
 done
 
+# several versions: one directory per release, in argument order, one download each
+( make_e2e_sandbox
+  out=$(bash "$SUT" sros 26.3.R1 22.10.R1 25.10.R4 2>/dev/null); rc=$?
+  cache="$HOME/.cache/nokia-sr/yang/sros"
+  assert_eq "multi: exit 0" "$rc" "0"
+  assert_eq "multi: one dir per release, in argument order" "$out" \
+    "$cache/26.3.R1"$'\n'"$cache/22.10.R1"$'\n'"$cache/25.10.R4"
+  assert_eq "multi: one download per release" "$(grep -c -- /tarball/ "$CURL_STUB_LOG")" "3"
+  for version in 26.3.R1 22.10.R1 25.10.R4; do
+    [[ -s $cache/$version/paths.csv ]] && pass "multi: $version indexed" \
+                                       || fail "multi: $version indexed" "missing" "present"
+  done )
+
+# several versions are fetched at the same time
+( make_e2e_sandbox; export CURL_STUB_SLEEP=2
+  start=$SECONDS
+  bash "$SUT" sros 22.10.R1 23.10.R1 24.10.R1 > /dev/null 2>&1
+  (( SECONDS - start < 5 )) && pass "multi: releases fetched in parallel" \
+    || fail "multi: releases fetched in parallel" "$(( SECONDS - start )) s" "under 5 s" )
+
+# more versions than MAX_JOBS: every release is still fetched and printed
+( make_e2e_sandbox
+  out=$(bash "$SUT" sros 21.10.R1 22.10.R1 23.10.R1 24.10.R1 25.10.R1 2>/dev/null); rc=$?
+  assert_eq "multi: more than MAX_JOBS exit 0" "$rc" "0"
+  assert_eq "multi: more than MAX_JOBS prints every release" "$(wc -l <<< "$out")" "5" )
+
+# the same release twice, in two spellings, is fetched once and printed once
+( make_e2e_sandbox
+  out=$(bash "$SUT" sros 25.10.R4 25.10.r4 2>/dev/null)
+  assert_eq "multi: duplicate printed once" "$out" "$HOME/.cache/nokia-sr/yang/sros/25.10.R4"
+  assert_eq "multi: duplicate fetched once" "$(grep -c -- /tarball/ "$CURL_STUB_LOG")" "1" )
+
+# latest given twice is resolved with one tags request
+( make_e2e_sandbox
+  export CURL_STUB_TAGS_JSON='[{"name":"sros_25.10.r4"},{"name":"sros_26.3.r3"}]'
+  out=$(bash "$SUT" sros latest 25.10.R4 latest 2>/dev/null)
+  assert_eq "multi: latest and a version" "$out" \
+    "$HOME/.cache/nokia-sr/yang/sros/26.3.R3"$'\n'"$HOME/.cache/nokia-sr/yang/sros/25.10.R4"
+  assert_eq "multi: latest resolved once" "$(grep -c -- /tags "$CURL_STUB_LOG")" "1" )
+
+# one failed release: exit 1, the error names it, the other releases are still printed
+( make_e2e_sandbox; export CURL_STUB_FAIL_REFS="sros_23.10.r1"
+  out=$(bash "$SUT" sros 22.10.R1 23.10.R1 24.10.R1 2> "$SANDBOX/err"); rc=$?
+  cache="$HOME/.cache/nokia-sr/yang/sros"
+  assert_eq "multi: a failed release exits 1" "$rc" "1"
+  assert_eq "multi: the other releases are printed" "$out" "$cache/22.10.R1"$'\n'"$cache/24.10.R1"
+  grep -q "failed to fetch sros YANG for 23.10.R1" "$SANDBOX/err" && pass "multi: error names the failed release" \
+    || fail "multi: error names the failed release" "$(cat "$SANDBOX/err")" "failed to fetch sros YANG for 23.10.R1" )
+
+# a bad version among several exits 2 before any download
+( make_e2e_sandbox
+  bash "$SUT" sros 25.10.R4 garbage > /dev/null 2>&1; rc=$?
+  assert_eq "multi: a bad version exits 2" "$rc" "2"
+  [[ -s $CURL_STUB_LOG ]] && fail "multi: a bad version downloads nothing" "downloaded" "nothing" \
+                          || pass "multi: a bad version downloads nothing" )
+
+# an interrupt of the script alone also stops its jobs and leaves no temp files
+( make_e2e_sandbox; export CURL_STUB_SLEEP=30
+  bash "$SUT" sros 25.10.R4 26.3.R1 > /dev/null 2>&1 &
+  pid=$!
+  cache="$HOME/.cache/nokia-sr/yang/sros"
+  for _ in {1..50}; do
+    (( $(find "$cache" -name '*.tar.*' 2>/dev/null | wc -l) == 2 )) && break
+    sleep 0.1
+  done
+  start=$SECONDS
+  kill -TERM "$pid"; wait "$pid"; rc=$?
+  assert_eq "multi: interrupted run exits 143" "$rc" "143"
+  (( SECONDS - start < 10 )) && pass "multi: interrupt stops the downloads" \
+    || fail "multi: interrupt stops the downloads" "$(( SECONDS - start )) s" "under 10 s"
+  leftover=$(find "$cache" -mindepth 1 -print -quit 2>/dev/null)
+  [[ -z $leftover ]] && pass "multi: interrupted run leaves no temp files" \
+                     || fail "multi: interrupted run leaves no temp files" "$leftover" "none" )
+
+# --no-index: the models are fetched, gnmic does not run, and no index is written
+( make_e2e_sandbox
+  out=$(bash "$SUT" --no-index sros 25.10.R4 26.3.R1 2>/dev/null); rc=$?
+  assert_eq "no-index: exit 0" "$rc" "0"
+  assert_eq "no-index: prints the release dirs" "$(wc -l <<< "$out")" "2"
+  [[ -s $GNMIC_STUB_LOG ]] && fail "no-index: gnmic not run" "run" "not run" || pass "no-index: gnmic not run"
+  leftover=$(find "$HOME/.cache/nokia-sr/yang/sros" -name 'paths.csv*' -print -quit)
+  [[ -z $leftover ]] && pass "no-index: no index written" || fail "no-index: no index written" "$leftover" "none" )
+
+# --no-index after the arguments, on a cached release: no download and the existing index is kept
+( make_e2e_sandbox
+  out=$(bash "$SUT" sros 25.10.R4 2>/dev/null)
+  : > "$GNMIC_STUB_LOG"; : > "$CURL_STUB_LOG"
+  printf '0\n' > "$out/paths.csv.format"
+  bash "$SUT" sros 25.10.R4 --no-index > /dev/null 2>&1
+  [[ -s $GNMIC_STUB_LOG || -s $CURL_STUB_LOG ]] && fail "no-index: cached release untouched" "run" "untouched" \
+                                                || pass "no-index: cached release untouched"
+  [[ -s $out/paths.csv ]] && pass "no-index: existing index kept" || fail "no-index: existing index kept" "removed" "kept" )
+
+# an unknown option exits 2 with the usage
+( make_e2e_sandbox; err=$(bash "$SUT" --frob sros 25.10.R4 2>&1 >/dev/null); rc=$?
+  assert_eq "e2e: exit 2 on an unknown option" "$rc" "2"
+  case "$err" in
+    *"unknown option '--frob'"*"Usage: ensure-yang.sh"*) pass "e2e: unknown option names it and prints usage" ;;
+    *) fail "e2e: unknown option names it and prints usage" "$err" "unknown option and usage" ;;
+  esac )
+
 # bad version -> exit 2
 ( make_e2e_sandbox; out=$(bash "$SUT" sros garbage 2>/dev/null); rc=$?
   assert_eq "e2e: exit 2 on bad version" "$rc" "2" )
