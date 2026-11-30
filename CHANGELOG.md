@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.7.0 - 2026-11-30
+
 ### Added
 
 - **Several releases in one call.** `ensure-yang.sh sros 22.10.R1 25.10.R4 latest` fetches and indexes up to 4 releases at the same time and prints one directory per line, in argument order. A release given twice is fetched once, and `latest` is resolved once. If one release fails, the script exits 1 and still prints the others. An interrupt stops every download and index build and leaves no temp files.
