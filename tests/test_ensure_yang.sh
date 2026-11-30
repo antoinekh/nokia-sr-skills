@@ -28,12 +28,12 @@ make_sandbox() {
   mkdir -p "$SANDBOX/bin"
   cp "$TEST_DIR/curl-stub.sh" "$SANDBOX/bin/curl"
   cp "$TEST_DIR/tar-stub.sh" "$SANDBOX/bin/tar"
-  cp "$TEST_DIR/pyang-stub.sh" "$SANDBOX/bin/pyang"
-  chmod +x "$SANDBOX/bin/curl" "$SANDBOX/bin/tar" "$SANDBOX/bin/pyang"
-  export CURL_STUB_LOG="$SANDBOX/curl.log" PYANG_STUB_LOG="$SANDBOX/pyang.log"
+  cp "$TEST_DIR/gnmic-stub.sh" "$SANDBOX/bin/gnmic"
+  chmod +x "$SANDBOX/bin/curl" "$SANDBOX/bin/tar" "$SANDBOX/bin/gnmic"
+  export CURL_STUB_LOG="$SANDBOX/curl.log" GNMIC_STUB_LOG="$SANDBOX/gnmic.log"
   : > "$CURL_STUB_LOG"
-  : > "$PYANG_STUB_LOG"
-  unset CURL_STUB_FAIL_REFS CURL_STUB_SLEEP CURL_STUB_TAGS_FAIL TAR_STUB_NOS TAR_STUB_MODE PYANG_STUB_MODE GITHUB_TOKEN GH_TOKEN
+  : > "$GNMIC_STUB_LOG"
+  unset CURL_STUB_FAIL_REFS CURL_STUB_SLEEP CURL_STUB_TAGS_FAIL TAR_STUB_NOS TAR_STUB_MODE GNMIC_STUB_MODE GITHUB_TOKEN GH_TOKEN
 }
 
 # make_sandbox, plus HOME and the stubbed PATH, so a run of the script stays offline and isolated.
@@ -41,6 +41,19 @@ make_e2e_sandbox() {
   make_sandbox
   export HOME="$SANDBOX" PATH="$SANDBOX/bin:$PATH"
   unset NOKIA_SR_YANG_DIR XDG_CACHE_HOME
+}
+
+# filter_path <tool>... -> PATH holds the sandbox stubs and the basic tools of the script and the tests,
+# without these tools, so a test of a missing tool does not depend on what the host has installed.
+# A fixed list: listing every PATH dir is slow on WSL, where PATH also holds the Windows dirs.
+filter_path() {
+  local sys="$SANDBOX/sys" tool path
+  mkdir -p "$sys"
+  for tool in bash cat chmod cp find grep head mkdir mktemp mv python3 rm sed sleep sort tail tr wc; do
+    [[ " $* " == *" $tool "* ]] && continue
+    path=$(command -v "$tool") && ln -s "$path" "$sys/$tool"
+  done
+  export PATH="$SANDBOX/bin:$sys"
 }
 
 # --- unit: source the script, call pure functions directly ---
@@ -268,41 +281,87 @@ set_repo frobnos; assert_eq "set_repo unknown nos returns 2" "$?" "2"
   if resolve_latest sros > /dev/null; then
     fail "latest: no matching tag returns 1" "found" "none"; else pass "latest: no matching tag returns 1"; fi )
 
-# index: a fetch builds paths.csv with no module prefix in the path column
+# index: a fetch builds paths.csv from the gnmic JSON, one rule per line
 ( make_e2e_sandbox
   out=$(bash "$SUT" sros 25.10.R4 2>/dev/null); rc=$?
   assert_eq "index: sros exit 0" "$rc" "0"
   assert_eq "index: stdout is only the release dir" "$out" "$HOME/.cache/nokia-sr/yang/sros/25.10.R4"
   index="$out/paths.csv"
-  assert_eq "index: path prefixes removed, type prefix kept" "$(sed -n 2p "$index")" \
-    "/configure/router[router-name]/interface[interface-name]/admin-state,rw,nokia-types-sros:admin-state,enable"
-  assert_eq "index: augment prefixes removed" "$(sed -n 3p "$index")" "/system/information/version,ro,string,"
-  assert_eq "index: SR Linux tools leaves flagged tools" "$(sed -n 4p "$index")" \
-    "/system/configuration/confirmed-accept/persist-id,tools,string,"
-  assert_eq "index: a container with no leaf below is kept" "$(sed -n 5p "$index")" \
-    "/interface[name]/vlan/encap/untagged,rw,container,"
-  assert_eq "index: a container with a leaf below is dropped, a default with a comma is kept" \
-    "$(sed -n 6p "$index")" '/system/information/description,ro,string,"a, b"'
-  assert_eq "index: line count" "$(wc -l < "$index")" "6"
-  grep -q -- "nokia-combined/nokia-conf.yang .*nokia-combined/nokia-state.yang" "$PYANG_STUB_LOG" \
-    && pass "index: sros indexes the conf and state trees" \
-    || fail "index: sros indexes the conf and state trees" "$(cat "$PYANG_STUB_LOG")" "conf and state modules" )
+  assert_eq "index: header" "$(sed -n 1p "$index")" "path,flag,type,default,enum,if-feature"
+  assert_eq "index: config leaf with its default" "$(sed -n 2p "$index")" \
+    "/configure/router[router-name=*]/interface[interface-name=*]/admin-state,rw,admin-state,enable,,"
+  assert_eq "index: enum values" "$(sed -n 3p "$index")" \
+    "/configure/system/management-interface/configuration-mode,rw,enumeration,,classic|mixed|model-driven,"
+  assert_eq "index: state leaf flagged ro" "$(sed -n 5p "$index")" "/state/system/up-time,ro,uint64,,,"
+  assert_eq "index: a container with a leaf below is dropped" "$(sed -n 8p "$index")" \
+    "/system/information/version,ro,string,,,"
+  assert_eq "index: a default with a comma is quoted" "$(sed -n 7p "$index")" \
+    '/system/information/description,rw,string,"a, b",,'
+  assert_eq "index: a tools container is kept when only the config tree has a leaf below it" \
+    "$(sed -n 9p "$index")" "/system/maintenance,tools,container,,,"
+  assert_eq "index: SR Linux tools leaves flagged tools" "$(sed -n 6p "$index")" \
+    "/system/configuration/confirmed-accept/persist-id,tools,string,,,"
+  assert_eq "index: a container with no leaf below is kept, with its if-feature" "$(sed -n 4p "$index")" \
+    "/interface[name=*]/subinterface[index=*]/vlan/encap/untagged,rw,container,,,srl_nokia-feat:bridged"
+  assert_eq "index: lists and OpenConfig nodes are dropped" "$(wc -l < "$index")" "10"
+  tail -n +2 "$index" | LC_ALL=C sort -c 2>/dev/null && pass "index: rows sorted" \
+    || fail "index: rows sorted" "unsorted" "sorted"
+  grep -q -- "--file $out/YANG/nokia-combined/nokia-conf.yang --file $out/YANG/nokia-combined/nokia-state.yang" \
+    "$GNMIC_STUB_LOG" && pass "index: sros indexes the conf and state trees" \
+    || fail "index: sros indexes the conf and state trees" "$(cat "$GNMIC_STUB_LOG")" "conf and state modules"
+  leftover=$(find "$out" -maxdepth 1 -name 'paths.csv.*' ! -name 'paths.csv.format' -print -quit)
+  [[ -z $leftover ]] && pass "index: temp files removed" || fail "index: temp files removed" "$leftover" "none" )
 
 ( make_e2e_sandbox; export TAR_STUB_NOS="srlinux"
   out=$(bash "$SUT" srlinux 25.10.3 2>/dev/null)
   [[ -s $out/paths.csv ]] && pass "index: srlinux builds paths.csv" \
                           || fail "index: srlinux builds paths.csv" "missing" "present"
-  grep -q -- "srl_nokia/models/system/srl_nokia-system.yang" "$PYANG_STUB_LOG" \
+  grep -q -- "--dir $out/srlinux-yang-models --file $out/srlinux-yang-models/srl_nokia/models" "$GNMIC_STUB_LOG" \
     && pass "index: srlinux indexes the native modules" \
-    || fail "index: srlinux indexes the native modules" "$(cat "$PYANG_STUB_LOG")" "srl_nokia-system.yang"
-  grep -q -- "^if-feature in" "$PYANG_STUB_LOG" \
-    && fail "index: srlinux modules reach pyang without if-feature" "$(cat "$PYANG_STUB_LOG")" "no if-feature" \
-    || pass "index: srlinux modules reach pyang without if-feature"
-  assert_eq "index: srlinux cached models keep their if-feature" \
-    "$(grep -c 'if-feature' "$out/srlinux-yang-models/srl_nokia/models/system/srl_nokia-system.yang")" "2"
-  leftover=$(find "$out" -maxdepth 1 -name 'paths.csv.*' -print -quit)
-  [[ -z $leftover ]] && pass "index: srlinux model copy removed" \
-                     || fail "index: srlinux model copy removed" "$leftover" "none" )
+    || fail "index: srlinux indexes the native modules" "$(cat "$GNMIC_STUB_LOG")" "srl_nokia/models" )
+
+# index: without gnmic, Docker runs the pinned gnmic image on the release mounted at /yang
+( make_e2e_sandbox; export TAR_STUB_NOS="srlinux"
+  filter_path gnmic docker
+  mv "$SANDBOX/bin/gnmic" "$SANDBOX/gnmic-stub"
+  cp "$TEST_DIR/docker-stub.sh" "$SANDBOX/bin/docker"; chmod +x "$SANDBOX/bin/docker"
+  export GNMIC_STUB="$SANDBOX/gnmic-stub" DOCKER_STUB_LOG="$SANDBOX/docker.log"
+  out=$(bash "$SUT" srlinux 25.10.3 2> "$SANDBOX/err"); rc=$?
+  assert_eq "index: docker exit 0" "$rc" "0"
+  assert_eq "index: docker builds the index" "$(sed -n 1p "$out/paths.csv")" "path,flag,type,default,enum,if-feature"
+  grep -q -- "run --rm -v $out:/yang:ro ghcr.io/openconfig/gnmic:" "$DOCKER_STUB_LOG" \
+    && pass "index: docker mounts the release at /yang" \
+    || fail "index: docker mounts the release at /yang" "$(cat "$DOCKER_STUB_LOG")" "-v $out:/yang:ro"
+  grep -q -- "--dir /yang/srlinux-yang-models --file /yang/srlinux-yang-models/srl_nokia/models" "$GNMIC_STUB_LOG" \
+    && pass "index: docker paths are under /yang" \
+    || fail "index: docker paths are under /yang" "$(cat "$GNMIC_STUB_LOG")" "/yang/srlinux-yang-models"
+  grep -q "pulls ghcr.io/openconfig/gnmic:" "$SANDBOX/err" && pass "index: docker note names the image" \
+    || fail "index: docker note names the image" "$(cat "$SANDBOX/err")" "pulls ghcr.io/openconfig/gnmic:" )
+
+# index: a gnmic binary older than the pinned image is not used: Docker runs the image instead
+( make_e2e_sandbox; export GNMIC_STUB_VERSION=0.44.0
+  filter_path gnmic docker
+  cp "$TEST_DIR/gnmic-stub.sh" "$SANDBOX/gnmic-stub"; chmod +x "$SANDBOX/gnmic-stub"
+  cp "$TEST_DIR/docker-stub.sh" "$SANDBOX/bin/docker"; chmod +x "$SANDBOX/bin/docker"
+  export GNMIC_STUB="$SANDBOX/gnmic-stub" DOCKER_STUB_LOG="$SANDBOX/docker.log"
+  out=$(bash "$SUT" sros 25.10.R4 2>/dev/null)
+  [[ -s $DOCKER_STUB_LOG ]] && pass "index: old gnmic falls back to docker" \
+    || fail "index: old gnmic falls back to docker" "docker not run" "docker run"
+  [[ -s $out/paths.csv ]] && pass "index: old gnmic, docker builds the index" \
+    || fail "index: old gnmic, docker builds the index" "missing" "present" )
+
+( make_e2e_sandbox; export GNMIC_STUB_VERSION=0.44.0
+  filter_path gnmic docker
+  out=$(bash "$SUT" sros 25.10.R4 2> "$SANDBOX/err")
+  grep -q "install gnmic" "$SANDBOX/err" && pass "index: old gnmic without docker notes it" \
+    || fail "index: old gnmic without docker notes it" "$(cat "$SANDBOX/err")" "install gnmic"
+  [[ -e $out/paths.csv ]] && fail "index: old gnmic without docker writes no index" "written" "absent" \
+                          || pass "index: old gnmic without docker writes no index" )
+
+# index: a newer gnmic binary is used
+( make_e2e_sandbox; export GNMIC_STUB_VERSION=0.50.0
+  out=$(bash "$SUT" sros 25.10.R4 2>/dev/null)
+  [[ -s $out/paths.csv ]] && pass "index: newer gnmic is used" || fail "index: newer gnmic is used" "missing" "present" )
 
 # index: a cached release without an index gets one, without a download
 ( make_e2e_sandbox
@@ -316,35 +375,82 @@ set_repo frobnos; assert_eq "set_repo unknown nos returns 2" "$?" "2"
 # index: an existing index is not built again
 ( make_e2e_sandbox
   bash "$SUT" sros 25.10.R4 > /dev/null 2>&1
-  : > "$PYANG_STUB_LOG"
+  : > "$GNMIC_STUB_LOG"
   bash "$SUT" sros 25.10.R4 > /dev/null 2>&1
-  [[ -s $PYANG_STUB_LOG ]] && fail "index: not rebuilt when present" "rebuilt" "kept" \
+  [[ -s $GNMIC_STUB_LOG ]] && fail "index: not rebuilt when present" "rebuilt" "kept" \
                            || pass "index: not rebuilt when present" )
 
-# index: without pyang the models are still returned, with a note on stderr
-( make_e2e_sandbox; rm "$SANDBOX/bin/pyang"; export PATH="$SANDBOX/bin:/usr/bin:/bin"
-  if command -v pyang > /dev/null; then
-    pass "index: no pyang (skipped: pyang is in /usr/bin)"
-  else
-    out=$(bash "$SUT" sros 25.10.R4 2> "$SANDBOX/err"); rc=$?
-    assert_eq "index: no pyang exit 0" "$rc" "0"
-    assert_eq "index: no pyang prints the release dir" "$out" "$HOME/.cache/nokia-sr/yang/sros/25.10.R4"
-    grep -q "pyang is not installed" "$SANDBOX/err" && pass "index: no pyang note on stderr" \
-      || fail "index: no pyang note on stderr" "$(cat "$SANDBOX/err")" "pyang is not installed"
-    [[ -e $out/paths.csv ]] && fail "index: no pyang writes no index" "written" "absent" \
-                            || pass "index: no pyang writes no index"
-  fi )
+# index: the format file records the format the index was built in
+( make_e2e_sandbox
+  out=$(bash "$SUT" sros 25.10.R4 2>/dev/null)
+  assert_eq "index: format file holds INDEX_FORMAT" "$(cat "$out/paths.csv.format")" "${INDEX_FORMAT:-unset}" )
 
-# index: a pyang failure or an empty result keeps the models usable and writes no index
-for mode in fail empty; do
-  ( make_e2e_sandbox; export PYANG_STUB_MODE=$mode
+# index: an index with no format file, or another format, is built again
+for format in none old; do
+  ( make_e2e_sandbox
+    out=$(bash "$SUT" sros 25.10.R4 2>/dev/null)
+    printf 'stale\n' > "$out/paths.csv"
+    if [[ $format == none ]]; then rm "$out/paths.csv.format"; else printf '0\n' > "$out/paths.csv.format"; fi
+    : > "$GNMIC_STUB_LOG"
+    bash "$SUT" sros 25.10.R4 > /dev/null 2>&1
+    [[ -s $GNMIC_STUB_LOG ]] && pass "index: rebuilt when the format is $format" \
+                             || fail "index: rebuilt when the format is $format" "kept" "rebuilt"
+    assert_eq "index: stale content replaced ($format)" "$(sed -n 1p "$out/paths.csv")" \
+      "path,flag,type,default,enum,if-feature"
+    assert_eq "index: format file rewritten ($format)" "$(cat "$out/paths.csv.format")" "$INDEX_FORMAT" )
+done
+
+# index: a read-only release still prints its dir and exits 0, with or without an old index
+for nos in sros srlinux; do
+  for stale in no yes; do
+    ( make_e2e_sandbox; export TAR_STUB_NOS=$nos
+      version=25.10.R4; [[ $nos == srlinux ]] && version=25.10.3
+      name="index: read-only $nos release, old index $stale"
+      if (( EUID == 0 )); then pass "$name (skipped: root can write a read-only dir)"; exit 0; fi
+      out=$(bash "$SUT" $nos $version 2>/dev/null)
+      rm -f "$out/paths.csv.format"
+      [[ $stale == no ]] && rm -f "$out/paths.csv"
+      chmod a-w "$out"
+      : > "$GNMIC_STUB_LOG"
+      got=$(bash "$SUT" $nos $version 2> "$SANDBOX/err"); rc=$?
+      chmod u+w "$out"
+      assert_eq "$name: exit 0" "$rc" "0"
+      assert_eq "$name: prints the release dir" "$got" "$out"
+      [[ -s $GNMIC_STUB_LOG ]] && fail "$name: gnmic not run" "run" "not run" || pass "$name: gnmic not run"
+      expected="the directory is read-only"; [[ $stale == yes ]] && expected="older format"
+      grep -q "$expected" "$SANDBOX/err" && pass "$name: warns" \
+        || fail "$name: warns" "$(cat "$SANDBOX/err")" "$expected" )
+  done
+done
+
+# index: without gnmic and Docker, or without python3, the models are still returned, with a note
+for missing in "gnmic docker" python3; do
+  ( make_e2e_sandbox
+    # shellcheck disable=SC2086  # one name per word
+    filter_path $missing
+    for tool in $missing; do rm -f "$SANDBOX/bin/$tool"; done
+    name="index: no $missing"
     out=$(bash "$SUT" sros 25.10.R4 2> "$SANDBOX/err"); rc=$?
-    assert_eq "index: pyang $mode exit 0" "$rc" "0"
-    grep -q "pyang could not build" "$SANDBOX/err" && pass "index: pyang $mode warns" \
-      || fail "index: pyang $mode warns" "$(cat "$SANDBOX/err")" "pyang could not build"
+    assert_eq "$name: exit 0" "$rc" "0"
+    assert_eq "$name: prints the release dir" "$out" "$HOME/.cache/nokia-sr/yang/sros/25.10.R4"
+    expected="install gnmic"; [[ $missing == python3 ]] && expected="python3 is not installed"
+    grep -q "$expected" "$SANDBOX/err" && pass "$name: note on stderr" \
+      || fail "$name: note on stderr" "$(cat "$SANDBOX/err")" "$expected"
+    [[ -e $out/paths.csv ]] && fail "$name: writes no index" "written" "absent" \
+                            || pass "$name: writes no index" )
+done
+
+# index: a gnmic failure or an empty result keeps the models usable and writes no index
+for mode in fail empty; do
+  ( make_e2e_sandbox; export GNMIC_STUB_MODE=$mode
+    out=$(bash "$SUT" sros 25.10.R4 2> "$SANDBOX/err"); rc=$?
+    assert_eq "index: gnmic $mode exit 0" "$rc" "0"
+    expected="gnmic could not build it"; [[ $mode == fail ]] && expected="Error: module not found"
+    grep -q "warning: no paths.csv index .*: $expected" "$SANDBOX/err" && pass "index: gnmic $mode warns" \
+      || fail "index: gnmic $mode warns" "$(cat "$SANDBOX/err")" "$expected"
     leftover=$(find "$out" -maxdepth 1 -name 'paths.csv*' -print -quit)
-    [[ -z $leftover ]] && pass "index: pyang $mode leaves no index file" \
-                       || fail "index: pyang $mode leaves no index file" "$leftover" "none" )
+    [[ -z $leftover ]] && pass "index: gnmic $mode leaves no index file" \
+                       || fail "index: gnmic $mode leaves no index file" "$leftover" "none" )
 done
 
 # bad version -> exit 2

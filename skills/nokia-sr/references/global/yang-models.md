@@ -18,24 +18,30 @@ It prints the local YANG release directory on stdout. Cache location:
 
 ## Path index (`paths.csv`)
 
-When `pyang` is installed (`uv tool install pyang`), the script also writes `paths.csv` in the release directory, once per release. It has one line per leaf of the native models (SR OS `nokia-conf` and `nokia-state`; SR Linux `srl_nokia`; not OpenConfig), with the columns `path,flag,type,default`. A container with no leaf below it is a setting of its own, so it also has a line, with the type `container`: for example `/interface[name]/subinterface[index]/vlan/encap/untagged,rw,container,`. The path holds the list keys and no module prefixes, so it reads like an MD-CLI or gNMI path. `flag` is `rw` for config, `ro` for state, and `tools` for an SR Linux tools leaf: its path reuses a config root such as `/system`, but it is a `tools` command in the CLI and the `tools` datastore in JSON-RPC.
+With gnmic 0.45.0 or newer (or Docker) and python3, the script also writes `paths.csv` in the release directory, once per release. It has one line per leaf of the native models (SR OS `nokia-conf` and `nokia-state`; SR Linux `srl_nokia`; not OpenConfig), and one line per container with no leaf below it, type `container`: a setting of its own, such as `/interface[name=*]/subinterface[index=*]/vlan/encap/untagged`. Look up a full path here first: a grep on the `.yang` files finds a leaf, but not its parents.
 
-Look up a full path here first: a grep on the `.yang` files finds a leaf, but not its parents.
+| Column | Content |
+| ------ | ------- |
+| `path` | No module prefixes. Replace each `*` with the key value: `/configure/router[router-name=*]/interface[interface-name=*]/admin-state` is `/configure/router[router-name=Base]/interface[interface-name=system]/admin-state` in gNMI, `/configure router "Base" interface "system" admin-state` in MD-CLI. |
+| `flag` | `rw` config, `ro` state, `tools` SR Linux tools leaf: its path reuses a config root such as `/system`, but it is a `tools` command in the CLI and the `tools` datastore in JSON-RPC. |
+| `type` | The leaf type, or the typedef name (such as `admin-state`). |
+| `default` | The leaf's default. |
+| `enum` | The values of an inline `enumeration`, separated by `\|`. A typedef shows none: grep it in the `.yang` files. |
+| `if-feature` | The `if-feature` expressions of the node and its parents, joined by `and`. On an SR Linux device, `info from state system features` lists the features it has: the node exists when each expression holds (`srl-feat:sflow and not srl-feat:platform-imgmt`). |
 
 ```bash
 YANG=$("<skill-dir>/scripts/ensure-yang.sh" sros 25.10.R4)
-grep 'management-interface/configuration-mode,' "$YANG/paths.csv"
-# /configure/system/management-interface/configuration-mode,rw,enumeration,
+grep 'management-interface/configuration-mode,' "$YANG/paths.csv" | grep -v '^/configure/groups/'
+# /configure/system/management-interface/configuration-mode,rw,enumeration,,classic|mixed|model-driven,
 
 YANG=$("<skill-dir>/scripts/ensure-yang.sh" srlinux 25.10.3)
 grep '^/system/information/version,' "$YANG/paths.csv"
-# /system/information/version,ro,string,
+# /system/information/version,ro,string,,,
 ```
 
-- SR Linux: the index holds the nodes of every platform, because the script removes the `if-feature` statements before pyang reads the models. Before you use a node on a given platform, check its `if-feature` in the `.yang` file and the `# platform=` of the config (see `../srlinux/config-format.md`).
-- SR OS lines under `/configure/groups/group[name]/` repeat the tree for configuration groups. Add `| grep -v '^/configure/groups/'` unless you write groups.
-- The index has no enum values, ranges or descriptions. For those, grep the leaf in the `.yang` files (see `yang-tooling.md`).
-- Without `paths.csv` (no pyang, or pyang failed), use the grep recipes below.
+- SR OS lines under `/configure/groups/group[name=*]/` repeat the tree for configuration groups. Add `| grep -v '^/configure/groups/'` unless you write groups.
+- For choices and mandatory nodes, see `pyang -f tree` in `yang-tooling.md`; for descriptions and ranges, grep the `.yang` files.
+- Without `paths.csv` (no gnmic 0.45.0 or newer and no Docker, no python3, or the build failed), use the grep recipes below.
 
 ## How it downloads (same source as the language server)
 

@@ -5,9 +5,13 @@
 # Downloads the matching release as a GitHub tarball - the same source the
 # srpls language server / vscode-sr extension use - and caches it locally.
 # Prints the local YANG release directory on stdout (grep it recursively).
-# With pyang on PATH, also writes <release dir>/paths.csv: one line per leaf.
+# With gnmic 0.45.0 or newer (or Docker) and python3, also writes <release dir>/paths.csv.
 
 GITHUB_API="https://api.github.com/repos"
+# Bump when the content of paths.csv changes, so an index built by an older script is built again.
+INDEX_FORMAT=2
+# The index is checked with this gnmic release: it runs through Docker, and an older gnmic binary is not used.
+GNMIC_IMAGE="ghcr.io/openconfig/gnmic:0.45.0"
 CURL_OPTS=(-fsSL --retry 3 -H "Accept: application/vnd.github+json" -A "nokia-sr-skill")
 # Unauthenticated api.github.com allows only 60 requests/hour per IP; a token lifts that.
 if [[ -n ${GITHUB_TOKEN:-${GH_TOKEN:-}} ]]; then
@@ -22,11 +26,11 @@ Make Nokia SR YANG models available locally: check the cache and download the
 matching GitHub release tarball only if missing. Prints the local YANG release
 directory on stdout (grep it recursively).
 
-With pyang on PATH, it also writes <release dir>/paths.csv once per release:
-one line per leaf, and per container with no leaf below it (type container),
-as path,flag,type,default, with list keys in the path and no module prefixes;
-flag is rw (config), ro (state) or tools (SR Linux tools), e.g.
-  /configure/router[router-name]/interface[interface-name]/admin-state,rw,...
+With gnmic 0.45.0 or newer (or Docker) and python3, it also writes
+<release dir>/paths.csv once per release: one line per leaf, and per container with no leaf below it
+(type container), as path,flag,type,default,enum,if-feature; flag is rw
+(config), ro (state) or tools (SR Linux tools), e.g.
+  /configure/system/management-interface/configuration-mode,rw,enumeration,,classic|mixed|model-driven,
 
 Arguments:
   nos      sros | srlinux
@@ -206,87 +210,125 @@ fetch_yang() {
   return 1
 }
 
+# index_is_current <index> -> true if the index exists and has the format of this script.
+index_is_current() {
+  [[ -s $1 && $(cat "$1.format" 2> /dev/null) == "$INDEX_FORMAT" ]]
+}
+
+# gnmic_is_recent -> true if the gnmic on PATH is at least the release of GNMIC_IMAGE.
+gnmic_is_recent() {
+  local version minimum=${GNMIC_IMAGE##*:}
+  version=$(gnmic version 2> /dev/null | sed -n 's/^version *: *//p')
+  [[ -n $version && $(printf '%s\n' "$minimum" "$version" | sort -V | head -1) == "$minimum" ]]
+}
+
+# skip_index <dir> <reason> -> warns that the release has no usable index.
+skip_index() {
+  echo "warning: no paths.csv index for $1: $2; grep the .yang files instead" >&2
+}
+
+# to_index_csv <gnmic json> -> paths.csv on stdout.
 # A container with no leaf below it (such as an SR Linux vlan encap untagged) is a setting of its
-# own, so it stays in the index; every other container already shows in the paths of its leaves.
-keep_leaves_and_leafless_containers() {
-  awk -F, '
-    NR == 1 { print "xpath,flag,type,default"; next }
-    {
-      n++
-      path[n] = $1; keyword[n] = $2
-      rest[n] = substr($0, length($1) + length($2) + 3)
-      if ($2 != "container") {
-        parent = $1
-        while (sub(/\/[^\/]*$/, "", parent) && parent != "") has_leaf[parent] = 1
-      }
-    }
-    END {
-      for (i = 1; i <= n; i++) {
-        if (keyword[i] != "container") {
-          print path[i] "," rest[i]
-        } else if (!(path[i] in has_leaf)) {
-          split(rest[i], column, ",")
-          print path[i] "," column[1] ",container,"
-        }
-      }
-    }'
+# own, so it stays in the index; every other container and list shows in the paths of its leaves.
+to_index_csv() {
+  python3 -I - "$1" << 'EOF'
+import csv
+import json
+import sys
+
+
+def flag_of(node: dict) -> str:
+    # SR Linux tools trees reuse the config root names (/system), so only the module tells them apart.
+    if node["path-with-prefix"].startswith("/srl_nokia-tools-"):
+        return "tools"
+    return "ro" if node.get("is-state") else "rw"
+
+
+# gnmic also prints the top-level nodes of imported OpenConfig modules, which are not native paths.
+nodes: list[dict] = [node for node in json.load(open(sys.argv[1]))
+                     if node["path-with-prefix"].startswith(("/nokia-", "/srl_nokia-"))]
+has_leaf: set[tuple[bool, str]] = set()
+for node in nodes:
+    if not node["type"].startswith("["):
+        tools = flag_of(node) == "tools"
+        parent: str = node["path"]
+        while "/" in parent:
+            parent = parent.rsplit("/", 1)[0]
+            has_leaf.add((tools, parent))
+rows: list[list[str]] = []
+for node in nodes:
+    flag = flag_of(node)
+    if node["type"] == "[container]" and (flag == "tools", node["path"]) not in has_leaf:
+        node_type = "container"
+    elif node["type"].startswith("["):
+        continue
+    else:
+        node_type = node["type"]
+    rows.append([node["path"], flag, node_type, node.get("default", ""),
+                 "|".join(node.get("enum-values", [])), " and ".join(node.get("if-features", []))])
+out = csv.writer(sys.stdout, lineterminator="\n")
+out.writerow(["path", "flag", "type", "default", "enum", "if-feature"])
+# gnmic prints a config node and a tools node of the same path in either order; sorting keeps builds identical.
+out.writerows(sorted(rows))
+EOF
 }
 
 # A grep on the .yang files finds a leaf but not its parents; this index gives each leaf's full path.
+# The models stay usable when the index fails, so no failure here may stop the script.
 build_index() {
   local nos=$1 dir=$2
   local index="$dir/paths.csv"
-  [[ -s $index ]] && return 0
-  if ! command -v pyang > /dev/null 2>&1; then
-    echo "note: no paths.csv index for $dir: pyang is not installed (uv tool install pyang)" >&2
+  index_is_current "$index" && return 0
+  if [[ ! -w $dir ]]; then
+    if [[ -e $index ]]; then
+      skip_index "$dir" "its paths.csv has an older format and the directory is read-only, so do not use it"
+    else
+      skip_index "$dir" "the directory is read-only"
+    fi
     return 0
   fi
-  local tmp="$index.tmp.$$" models="$index.models.$$"
-  local -a search modules
-  remove_on_exit "$tmp" "$models"
+  # An index in an older format can hold wrong paths.
+  rm -f "$index" "$index.format"
+  local root note="once per release, up to 20 s"
+  local -a gnmic
+  if command -v gnmic > /dev/null 2>&1 && gnmic_is_recent; then
+    gnmic=(gnmic)
+    root=$dir
+  elif command -v docker > /dev/null 2>&1; then
+    # A mount at the release's own path fails on some Docker hosts, so it goes to a fixed path.
+    gnmic=(docker run --rm -v "$dir:/yang:ro" "$GNMIC_IMAGE")
+    root=/yang
+    note+="; the first run also pulls $GNMIC_IMAGE"
+  else
+    echo "note: no paths.csv index for $dir: install gnmic (https://gnmic.openconfig.net/install/) or Docker" >&2
+    return 0
+  fi
+  if ! command -v python3 > /dev/null 2>&1; then
+    echo "note: no paths.csv index for $dir: python3 is not installed" >&2
+    return 0
+  fi
+  local -a models
   case $nos in
     sros)
-      # pyang -p does not recurse, so each import dir is listed.
-      search=(-p "$dir/YANG" -p "$dir/YANG/ietf" -p "$dir/YANG/openconfig")
-      modules=("$dir/YANG/nokia-combined/nokia-conf.yang" "$dir/YANG/nokia-combined/nokia-state.yang")
+      models=(--dir "$root/YANG" --file "$root/YANG/nokia-combined/nokia-conf.yang"
+        --file "$root/YANG/nokia-combined/nokia-state.yang")
       ;;
     srlinux)
-      if ! command -v perl > /dev/null 2>&1; then
-        echo "warning: no paths.csv index for $dir: perl is not installed; grep the .yang files instead" >&2
-        keep_on_exit
-        return 0
-      fi
-      # pyang turns every feature on, so it drops each node under "not <feature>" (such as
-      # /system/sflow); a copy without if-feature keeps the nodes of every platform.
-      cp -r "$dir/srlinux-yang-models" "$models"
-      find "$models" -name '*.yang' -exec perl -0pi -e 's/^[ \t]*if-feature\b[^;]*;[ \t]*\n//mg' {} +
-      search=(-p "$(find "$models" -type d | paste -sd:)")
-      mapfile -t modules < <(find "$models/srl_nokia/models" -name '*.yang' | sort)
+      models=(--dir "$root/srlinux-yang-models" --file "$root/srlinux-yang-models/srl_nokia/models")
       ;;
   esac
-  # pyang reads stdin when it gets no module, so it would wait forever.
-  if (( ${#modules[@]} == 0 )); then
-    rm -rf "$models"
-    echo "warning: no module to index in $dir; grep the .yang files instead" >&2
-    keep_on_exit
-    return 0
+  local json="$index.json.$$" tmp="$index.tmp.$$" err="$index.err.$$"
+  remove_on_exit "$json" "$tmp" "$err"
+  echo "note: building $index ($note)" >&2
+  if ! { "${gnmic[@]}" generate path "${models[@]}" --json --types --with-non-leaves > "$json" 2> "$err" \
+      && to_index_csv "$json" > "$tmp" 2>> "$err" \
+      && (( $(wc -l < "$tmp") > 1 )) \
+      && mv "$tmp" "$index" \
+      && printf '%s\n' "$INDEX_FORMAT" > "$index.format"; }; then
+    rm -f "$tmp" "$index" "$index.format"
+    skip_index "$dir" "$(one_line_error "$err" "gnmic could not build it")"
   fi
-  echo "note: building $index (once per release, up to a minute)" >&2
-  # pyang writes CSV with \r\n line ends. SR Linux tools trees reuse the config root names (/system),
-  # so their flag must say tools before the module prefixes come off the path column.
-  if pyang "${search[@]}" -f flatten --flatten-keys-in-xpath --flatten-keyword --flatten-flag \
-      --flatten-type --flatten-default --flatten-filter-keyword=leaf \
-      --flatten-filter-keyword=leaf-list --flatten-filter-keyword=container \
-      "${modules[@]}" 2> /dev/null \
-      | sed -E 's#\r$##; s#^(/srl_nokia-tools-[^,]*,[^,]*),[^,]*,#\1,tools,#; :a; s#^([^,]*)/[A-Za-z0-9_.-]+:#\1/#; ta' \
-      | keep_leaves_and_leafless_containers > "$tmp" \
-      && (( $(wc -l < "$tmp") > 1 )); then
-    mv "$tmp" "$index"
-  else
-    rm -f "$tmp"
-    echo "warning: pyang could not build $index; grep the .yang files instead" >&2
-  fi
-  rm -rf "$models"
+  rm -f "$json" "$err"
   keep_on_exit
 }
 
