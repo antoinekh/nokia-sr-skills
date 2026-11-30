@@ -5,6 +5,7 @@
 # Downloads the matching release as a GitHub tarball - the same source the
 # srpls language server / vscode-sr extension use - and caches it locally.
 # Prints the local YANG release directory on stdout (grep it recursively).
+# With pyang on PATH, also writes <release dir>/paths.csv: one line per leaf.
 
 GITHUB_API="https://api.github.com/repos"
 CURL_OPTS=(-fsSL --retry 3 -H "Accept: application/vnd.github+json" -A "nokia-sr-skill")
@@ -20,6 +21,11 @@ Usage: ensure-yang.sh <nos> <version>
 Make Nokia SR YANG models available locally: check the cache and download the
 matching GitHub release tarball only if missing. Prints the local YANG release
 directory on stdout (grep it recursively).
+
+With pyang on PATH, it also writes <release dir>/paths.csv once per release:
+one line per config and state leaf (path,flag,type,default), with list keys
+in the path and no module prefixes, e.g.
+  /configure/router[router-name]/interface[interface-name]/admin-state,rw,...
 
 Arguments:
   nos      sros | srlinux
@@ -136,6 +142,18 @@ find_existing_yang() {
   return 1
 }
 
+# Ctrl-C or kill must also remove the temp files, so INT and TERM exit through the EXIT trap.
+remove_on_exit() {
+  # shellcheck disable=SC2064  # expand the paths now, so the trap does not depend on local scope
+  trap "rm -rf $(printf '%q ' "$@")" EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+}
+
+keep_on_exit() {
+  trap - EXIT INT TERM
+}
+
 # one_line_error <file> <fallback> -> prints the file on one trimmed line, or the fallback if it is empty.
 one_line_error() {
   local msg
@@ -158,10 +176,7 @@ fetch_yang() {
   tarfile="${dest}.tar.$$"
   errfile="${dest}.err.$$"
   # An interrupted download (Ctrl-C, kill) must not leave partial files in the cache.
-  # shellcheck disable=SC2064  # expand the paths now, so the trap does not depend on local scope
-  trap "rm -rf $(printf '%q ' "$tmp" "$tarfile" "$errfile")" EXIT
-  trap 'exit 130' INT
-  trap 'exit 143' TERM
+  remove_on_exit "$tmp" "$tarfile" "$errfile"
   mkdir -p "$CACHE_DIR/$nos"
   local url="$GITHUB_API/$REPO/tarball/$REF" err=""
   if ! curl "${CURL_OPTS[@]}" -o "$tarfile" "$url" 2> "$errfile"; then
@@ -177,7 +192,7 @@ fetch_yang() {
       rm -rf "$dest"
       mv "$tmp" "$dest"
       printf '%s\n' "$dest"
-      trap - EXIT INT TERM
+      keep_on_exit
       return 0
     else
       err="ref '$REF' contained no .yang files"
@@ -186,8 +201,51 @@ fetch_yang() {
   rm -rf "$tmp"; rm -f "$tarfile" "$errfile"
   # Surface the diagnostic so a network/DNS/TLS/404 failure is distinguishable from a bad version.
   [[ -n $err ]] && printf 'download: %s\n' "$err" >&2
-  trap - EXIT INT TERM
+  keep_on_exit
   return 1
+}
+
+# A grep on the .yang files finds a leaf but not its parents; this index gives each leaf's full path.
+build_index() {
+  local nos=$1 dir=$2
+  local index="$dir/paths.csv"
+  [[ -s $index ]] && return 0
+  if ! command -v pyang > /dev/null 2>&1; then
+    echo "note: no paths.csv index for $dir: pyang is not installed (uv tool install pyang)" >&2
+    return 0
+  fi
+  local -a search modules
+  case $nos in
+    sros)
+      # pyang -p does not recurse, so each import dir is listed.
+      search=(-p "$dir/YANG" -p "$dir/YANG/ietf" -p "$dir/YANG/openconfig")
+      modules=("$dir/YANG/nokia-combined/nokia-conf.yang" "$dir/YANG/nokia-combined/nokia-state.yang")
+      ;;
+    srlinux)
+      search=(-p "$(find "$dir/srlinux-yang-models" -type d | paste -sd:)")
+      mapfile -t modules < <(find "$dir/srlinux-yang-models/srl_nokia/models" -name '*.yang' | sort)
+      ;;
+  esac
+  # pyang reads stdin when it gets no module, so it would wait forever.
+  if (( ${#modules[@]} == 0 )); then
+    echo "warning: no module to index in $dir; grep the .yang files instead" >&2
+    return 0
+  fi
+  echo "note: building $index (once per release, up to a minute)" >&2
+  local tmp="$index.tmp.$$"
+  remove_on_exit "$tmp"
+  # Module prefixes come off the path column only, so a path reads like MD-CLI or gNMI while types keep theirs.
+  if pyang "${search[@]}" -f flatten --flatten-keys-in-xpath --flatten-flag --flatten-type \
+      --flatten-default --flatten-filter-keyword=leaf --flatten-filter-keyword=leaf-list \
+      "${modules[@]}" 2> /dev/null \
+      | sed -E ':a; s#^([^,]*)/[A-Za-z0-9_.-]+:#\1/#; ta' > "$tmp" \
+      && (( $(wc -l < "$tmp") > 1 )); then
+    mv "$tmp" "$index"
+  else
+    rm -f "$tmp"
+    echo "warning: pyang could not build $index; grep the .yang files instead" >&2
+  fi
+  keep_on_exit
 }
 
 main() {
@@ -227,6 +285,7 @@ main() {
 
   local existing
   if existing=$(find_existing_yang "$nos"); then
+    build_index "$nos" "$existing"
     printf '%s\n' "$existing"
     exit 0
   fi
@@ -241,6 +300,7 @@ main() {
 
   local result
   if result=$(fetch_yang "$nos"); then
+    build_index "$nos" "$result"
     printf '%s\n' "$result"
     exit 0
   fi

@@ -28,10 +28,12 @@ make_sandbox() {
   mkdir -p "$SANDBOX/bin"
   cp "$TEST_DIR/curl-stub.sh" "$SANDBOX/bin/curl"
   cp "$TEST_DIR/tar-stub.sh" "$SANDBOX/bin/tar"
-  chmod +x "$SANDBOX/bin/curl" "$SANDBOX/bin/tar"
-  export CURL_STUB_LOG="$SANDBOX/curl.log"
+  cp "$TEST_DIR/pyang-stub.sh" "$SANDBOX/bin/pyang"
+  chmod +x "$SANDBOX/bin/curl" "$SANDBOX/bin/tar" "$SANDBOX/bin/pyang"
+  export CURL_STUB_LOG="$SANDBOX/curl.log" PYANG_STUB_LOG="$SANDBOX/pyang.log"
   : > "$CURL_STUB_LOG"
-  unset CURL_STUB_FAIL_REFS CURL_STUB_SLEEP CURL_STUB_TAGS_FAIL TAR_STUB_NOS TAR_STUB_MODE GITHUB_TOKEN GH_TOKEN
+  : > "$PYANG_STUB_LOG"
+  unset CURL_STUB_FAIL_REFS CURL_STUB_SLEEP CURL_STUB_TAGS_FAIL TAR_STUB_NOS TAR_STUB_MODE PYANG_STUB_MODE GITHUB_TOKEN GH_TOKEN
 }
 
 # make_sandbox, plus HOME and the stubbed PATH, so a run of the script stays offline and isolated.
@@ -221,20 +223,20 @@ set_repo frobnos; assert_eq "set_repo unknown nos returns 2" "$?" "2"
 
 # end-to-end: sros missing -> fetches -> prints path, exit 0
 ( make_e2e_sandbox
-  out=$(bash "$SUT" sros 25.10.R4); rc=$?
+  out=$(bash "$SUT" sros 25.10.R4 2>/dev/null); rc=$?
   assert_eq "e2e: sros exit 0 on fetch" "$rc" "0"
   assert_eq "e2e: sros prints xdg path" "$out" "$HOME/.cache/nokia-sr/yang/sros/25.10.R4" )
 
 # end-to-end: srlinux missing -> fetches -> prints path, exit 0
 ( make_e2e_sandbox; export TAR_STUB_NOS="srlinux"
-  out=$(bash "$SUT" srlinux v25.10.3); rc=$?
+  out=$(bash "$SUT" srlinux v25.10.3 2>/dev/null); rc=$?
   assert_eq "e2e: srlinux exit 0 on fetch" "$rc" "0"
   assert_eq "e2e: srlinux prints xdg path" "$out" "$HOME/.cache/nokia-sr/yang/srlinux/25.10.3" )
 
 # end-to-end: already present -> prints path, does NOT call curl
 ( make_e2e_sandbox
   d="$HOME/.cache/nokia-sr/yang/sros/25.10.R4/YANG"; mkdir -p "$d"; printf 'module x { }\n' > "$d/x.yang"
-  out=$(bash "$SUT" sros 25.10.R4); rc=$?
+  out=$(bash "$SUT" sros 25.10.R4 2>/dev/null); rc=$?
   assert_eq "e2e: exit 0 when present" "$rc" "0"
   assert_eq "e2e: returns existing path" "$out" "$HOME/.cache/nokia-sr/yang/sros/25.10.R4"
   [[ -s $CURL_STUB_LOG ]] && fail "e2e: skips curl when present" "called" "skipped" \
@@ -243,7 +245,7 @@ set_repo frobnos; assert_eq "set_repo unknown nos returns 2" "$?" "2"
 # end-to-end: latest -> resolves newest tag, fetches, prints path
 ( make_e2e_sandbox
   export CURL_STUB_TAGS_JSON='[{"name":"sros_25.10.r4"},{"name":"sros_26.3.r3"}]'
-  out=$(bash "$SUT" sros latest); rc=$?
+  out=$(bash "$SUT" sros latest 2>/dev/null); rc=$?
   assert_eq "e2e: latest exit 0" "$rc" "0"
   assert_eq "e2e: latest resolves newest path" "$out" "$HOME/.cache/nokia-sr/yang/sros/26.3.R3" )
 
@@ -265,6 +267,70 @@ set_repo frobnos; assert_eq "set_repo unknown nos returns 2" "$?" "2"
   set_repo sros
   if resolve_latest sros > /dev/null; then
     fail "latest: no matching tag returns 1" "found" "none"; else pass "latest: no matching tag returns 1"; fi )
+
+# index: a fetch builds paths.csv with no module prefix in the path column
+( make_e2e_sandbox
+  out=$(bash "$SUT" sros 25.10.R4 2>/dev/null); rc=$?
+  assert_eq "index: sros exit 0" "$rc" "0"
+  assert_eq "index: stdout is only the release dir" "$out" "$HOME/.cache/nokia-sr/yang/sros/25.10.R4"
+  index="$out/paths.csv"
+  assert_eq "index: path prefixes removed, type prefix kept" "$(sed -n 2p "$index")" \
+    "/configure/router[router-name]/interface[interface-name]/admin-state,rw,nokia-types-sros:admin-state,enable"
+  assert_eq "index: augment prefixes removed" "$(sed -n 3p "$index")" "/system/information/version,ro,string,"
+  grep -q -- "nokia-combined/nokia-conf.yang .*nokia-combined/nokia-state.yang" "$PYANG_STUB_LOG" \
+    && pass "index: sros indexes the conf and state trees" \
+    || fail "index: sros indexes the conf and state trees" "$(cat "$PYANG_STUB_LOG")" "conf and state modules" )
+
+( make_e2e_sandbox; export TAR_STUB_NOS="srlinux"
+  out=$(bash "$SUT" srlinux 25.10.3 2>/dev/null)
+  [[ -s $out/paths.csv ]] && pass "index: srlinux builds paths.csv" \
+                          || fail "index: srlinux builds paths.csv" "missing" "present"
+  grep -q -- "srl_nokia/models/system/srl_nokia-system.yang" "$PYANG_STUB_LOG" \
+    && pass "index: srlinux indexes the native modules" \
+    || fail "index: srlinux indexes the native modules" "$(cat "$PYANG_STUB_LOG")" "srl_nokia-system.yang" )
+
+# index: a cached release without an index gets one, without a download
+( make_e2e_sandbox
+  d="$HOME/.cache/nokia-sr/yang/sros/25.10.R4/YANG"; mkdir -p "$d"; printf 'module x { }\n' > "$d/x.yang"
+  bash "$SUT" sros 25.10.R4 > /dev/null 2>&1
+  [[ -s $HOME/.cache/nokia-sr/yang/sros/25.10.R4/paths.csv ]] \
+    && pass "index: built for a cached release" || fail "index: built for a cached release" "missing" "present"
+  [[ -s $CURL_STUB_LOG ]] && fail "index: cached release downloads nothing" "called" "skipped" \
+                          || pass "index: cached release downloads nothing" )
+
+# index: an existing index is not built again
+( make_e2e_sandbox
+  bash "$SUT" sros 25.10.R4 > /dev/null 2>&1
+  : > "$PYANG_STUB_LOG"
+  bash "$SUT" sros 25.10.R4 > /dev/null 2>&1
+  [[ -s $PYANG_STUB_LOG ]] && fail "index: not rebuilt when present" "rebuilt" "kept" \
+                           || pass "index: not rebuilt when present" )
+
+# index: without pyang the models are still returned, with a note on stderr
+( make_e2e_sandbox; rm "$SANDBOX/bin/pyang"; export PATH="$SANDBOX/bin:/usr/bin:/bin"
+  if command -v pyang > /dev/null; then
+    pass "index: no pyang (skipped: pyang is in /usr/bin)"
+  else
+    out=$(bash "$SUT" sros 25.10.R4 2> "$SANDBOX/err"); rc=$?
+    assert_eq "index: no pyang exit 0" "$rc" "0"
+    assert_eq "index: no pyang prints the release dir" "$out" "$HOME/.cache/nokia-sr/yang/sros/25.10.R4"
+    grep -q "pyang is not installed" "$SANDBOX/err" && pass "index: no pyang note on stderr" \
+      || fail "index: no pyang note on stderr" "$(cat "$SANDBOX/err")" "pyang is not installed"
+    [[ -e $out/paths.csv ]] && fail "index: no pyang writes no index" "written" "absent" \
+                            || pass "index: no pyang writes no index"
+  fi )
+
+# index: a pyang failure or an empty result keeps the models usable and writes no index
+for mode in fail empty; do
+  ( make_e2e_sandbox; export PYANG_STUB_MODE=$mode
+    out=$(bash "$SUT" sros 25.10.R4 2> "$SANDBOX/err"); rc=$?
+    assert_eq "index: pyang $mode exit 0" "$rc" "0"
+    grep -q "pyang could not build" "$SANDBOX/err" && pass "index: pyang $mode warns" \
+      || fail "index: pyang $mode warns" "$(cat "$SANDBOX/err")" "pyang could not build"
+    leftover=$(find "$out" -maxdepth 1 -name 'paths.csv*' -print -quit)
+    [[ -z $leftover ]] && pass "index: pyang $mode leaves no index file" \
+                       || fail "index: pyang $mode leaves no index file" "$leftover" "none" )
+done
 
 # bad version -> exit 2
 ( make_e2e_sandbox; out=$(bash "$SUT" sros garbage 2>/dev/null); rc=$?
@@ -300,14 +366,14 @@ set_repo frobnos; assert_eq "set_repo unknown nos returns 2" "$?" "2"
 
 # GITHUB_TOKEN -> Authorization header on every GitHub request
 ( make_e2e_sandbox; export GITHUB_TOKEN="t0ken"
-  bash "$SUT" sros 25.10.R4 > /dev/null
+  bash "$SUT" sros 25.10.R4 > /dev/null 2>&1
   grep -q -- "Authorization: Bearer t0ken" "$CURL_STUB_LOG" \
     && pass "e2e: token sent as Authorization header" \
     || fail "e2e: token sent as Authorization header" "missing" "present" )
 
 # no token -> no Authorization header
 ( make_e2e_sandbox
-  bash "$SUT" sros 25.10.R4 > /dev/null
+  bash "$SUT" sros 25.10.R4 > /dev/null 2>&1
   grep -q -- "Authorization:" "$CURL_STUB_LOG" \
     && fail "e2e: no Authorization header without token" "present" "absent" \
     || pass "e2e: no Authorization header without token" )

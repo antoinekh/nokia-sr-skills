@@ -37,7 +37,7 @@ Then fetch the matching models on demand with `scripts/ensure-yang.sh`. In every
 "<skill-dir>/scripts/ensure-yang.sh" sros latest   # newest release
 ```
 
-SR OS needs an explicit revision (`25.10.R4`, not bare `25.10`); SR Linux needs the three-part version (`25.10.3`); `latest` resolves the newest release from GitHub. It prints the local YANG release directory (downloading from Nokia's GitHub only if not already cached). How it works and how to search the models: `references/global/yang-models.md`.
+SR OS needs an explicit revision (`25.10.R4`, not bare `25.10`); SR Linux needs the three-part version (`25.10.3`); `latest` resolves the newest release from GitHub. It prints the local YANG release directory (downloading from Nokia's GitHub only if not already cached). When `pyang` is installed, that directory also holds `paths.csv`, one line per leaf with its full path: grep it to find a path. How it works and how to search the models: `references/global/yang-models.md`.
 
 ## Where to look
 

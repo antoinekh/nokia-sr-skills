@@ -13,7 +13,7 @@ Neither tool needs a system install or sudo:
 
 | Tool | How to run |
 | ---- | ---------- |
-| pyang | Prefer `uv tool install pyang` (or `uvx pyang ...`) - pure Python, gives the newest pyang; avoid a bare `pip install` (modern distros reject it). No uv? Docker fallback: `docker run --rm -v "$YANG":/yang:ro ghcr.io/hellt/pyang:latest pyang ...` (name `pyang` explicitly). |
+| pyang | Prefer `uv tool install pyang` (or `uvx pyang ...`) - pure Python, gives the newest pyang, and lets `ensure-yang.sh` write the `paths.csv` index (see `yang-models.md`); avoid a bare `pip install` (modern distros reject it). No uv? Docker fallback: `docker run --rm -v "$YANG":/yang:ro ghcr.io/hellt/pyang:latest pyang ...` (name `pyang` explicitly). |
 | yanglint | `docker run --rm -v "$YANG":/yang:ro -v "$PWD":/data ghcr.io/antoinekh/yanglint:latest ...` (a C tool, so Docker avoids building libyang). |
 
 `ghcr.io/antoinekh/yanglint` is rebuilt by CI on each new libyang release, so `:latest` tracks a current libyang that parses Nokia's models; pin `:<libyang-version>` (e.g. `:3.13.6`) for reproducibility. Source / Dockerfile: <https://github.com/antoinekh/dockerfiles>.

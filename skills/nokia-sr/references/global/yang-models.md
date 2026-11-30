@@ -16,6 +16,26 @@ It prints the local YANG release directory on stdout. Cache location:
 1. `$NOKIA_SR_YANG_DIR` if set (explicit override)
 2. otherwise `${XDG_CACHE_HOME:-~/.cache}/nokia-sr/yang/<nos>/<version>`
 
+## Path index (`paths.csv`)
+
+When `pyang` is installed (`uv tool install pyang`), the script also writes `paths.csv` in the release directory, once per release. It has one line per config and state leaf, with the columns `path,flag,type,default`. The path holds the list keys and no module prefixes, so it reads like an MD-CLI or gNMI path. `flag` is `rw` for config and `ro` for state.
+
+Look up a full path here first: a grep on the `.yang` files finds a leaf, but not its parents.
+
+```bash
+YANG=$("<skill-dir>/scripts/ensure-yang.sh" sros 25.10.R4)
+grep 'management-interface/configuration-mode,' "$YANG/paths.csv"
+# /configure/system/management-interface/configuration-mode,rw,enumeration,
+
+YANG=$("<skill-dir>/scripts/ensure-yang.sh" srlinux 25.10.3)
+grep '^/system/information/version,' "$YANG/paths.csv"
+# /system/information/version,ro,string,
+```
+
+- SR OS lines under `/configure/groups/group[name]/` repeat the tree for configuration groups. Add `| grep -v '^/configure/groups/'` unless you write groups.
+- The index has no enum values, ranges or descriptions. For those, grep the leaf in the `.yang` files (see `yang-tooling.md`).
+- Without `paths.csv` (no pyang, or pyang failed), use the grep recipes below.
+
 ## How it downloads (same source as the language server)
 
 The script fetches a GitHub release **tarball** - the exact mechanism the `srpls` / `vscode-sr` tooling uses - and extracts it with `--strip-components=1`:
@@ -70,7 +90,7 @@ Models live under `srlinux-yang-models/`:
 
 ## Search recipes
 
-`ensure-yang.sh` prints the release root; grep recursively so it works for either layout.
+`ensure-yang.sh` prints the release root; grep recursively so it works for either layout. For a full path, prefer `paths.csv` (above).
 
 ```bash
 YANG=$("<skill-dir>/scripts/ensure-yang.sh" sros 25.10.R4)

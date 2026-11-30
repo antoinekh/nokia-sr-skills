@@ -2,7 +2,7 @@
 # Fake tar for offline tests. Simulates extraction of the downloaded tarball by
 # writing a .yang file under the directory given by -C, nested like the real
 # repos. Honours $TAR_STUB_NOS (sros under YANG/, srlinux under
-# srlinux-yang-models/srl_nokia/). The tarball file (-f) is ignored.
+# srlinux-yang-models/srl_nokia/models/). The tarball file (-f) is ignored.
 # $TAR_STUB_MODE=fail exits 2 like a corrupt archive; =empty extracts no .yang file.
 dir=""
 while (( $# )); do
@@ -26,7 +26,7 @@ case "${TAR_STUB_MODE:-}" in
 esac
 case "${TAR_STUB_NOS:-sros}" in
   srlinux)
-    sub="$dir/srlinux-yang-models/srl_nokia"
+    sub="$dir/srlinux-yang-models/srl_nokia/models/system"
     mkdir -p "$sub"
     printf 'module srl_nokia-system { }\n' > "$sub/srl_nokia-system.yang"
     ;;

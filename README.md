@@ -31,7 +31,7 @@ ln -s "$PWD/skills/nokia-sr" ~/.agents/skills/nokia-sr
 ## What it does
 
 - **NOS detection** - tell SR OS from SR Linux (file, config, live device); ask the user when unsure.
-- **On-demand YANG models** - `ensure-yang.sh <nos> <version>` checks a dedicated local cache (`~/.cache/nokia-sr/yang/<nos>/<version>`) and downloads the matching release tarball - the same source and repos the [srpls](https://github.com/srl-labs/srpls) language server uses - only if missing. SR OS from [nokia/7x50_YangModels](https://github.com/nokia/7x50_YangModels), SR Linux from [nokia/srlinux-yang-models](https://github.com/nokia/srlinux-yang-models).
+- **On-demand YANG models** - `ensure-yang.sh <nos> <version>` checks a dedicated local cache (`~/.cache/nokia-sr/yang/<nos>/<version>`) and downloads the matching release tarball - the same source and repos the [srpls](https://github.com/srl-labs/srpls) language server uses - only if missing. SR OS from [nokia/7x50_YangModels](https://github.com/nokia/7x50_YangModels), SR Linux from [nokia/srlinux-yang-models](https://github.com/nokia/srlinux-yang-models). When [pyang](https://github.com/mbj4668/pyang) is installed, it also writes `paths.csv`, one line per config and state leaf with its full path, so the agent finds a path with one grep.
 - **Version detection** - per NOS, from a live device or a config file.
 - **Config formats** - SR OS `info` / `info flat` / `info json`; SR Linux braced vs `set` flat, JSON, platform-aware interfaces.
 - **Operations** - SR OS NETCONF / MD-CLI quirks; SR Linux gNMI / JSON-RPC / NETCONF / CLI.

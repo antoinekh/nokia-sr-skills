@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- `ensure-yang.sh`: when `pyang` is installed, it writes `paths.csv` in the release directory, once per release: one line per config and state leaf (`path,flag,type,default`), with the list keys in the path and no module prefixes. A grep on the `.yang` files finds a leaf but not its parents, so the agent had to rebuild the path by hand. Without pyang, or when pyang fails, the script still returns the models and writes a note on stderr. Checked on SR OS 22.10.R1 and 26.3.R1 and SR Linux 25.10.3 and 26.3.1.
+
 ### Changed
 
 - `SKILL.md` description: the skill now loads for any SR OS or SR Linux task, not only when the agent thinks it must look something up, so the "never answer from memory" rule reaches it. It also names config and template authoring, and the tokens that identify each NOS (TiMOS, MD-CLI, sr_cli, pySROS, platforms).
