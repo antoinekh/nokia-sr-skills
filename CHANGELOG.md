@@ -8,6 +8,7 @@
 
 ### Changed
 
+- `SKILL.md` step 2: the YANG check now has a done-state (every path, keyword and enum value in the answer is found in the pinned models), and the answer ends with one line that names the release and what was checked, or what the models do not hold.
 - `SKILL.md` description: the skill now loads for any SR OS or SR Linux task, not only when the agent thinks it must look something up, so the "never answer from memory" rule reaches it. It also names config and template authoring, and the tokens that identify each NOS (TiMOS, MD-CLI, sr_cli, pySROS, platforms).
 
 ## v0.5.0 - 2026-10-19

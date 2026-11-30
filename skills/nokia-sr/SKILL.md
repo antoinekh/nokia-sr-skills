@@ -22,6 +22,8 @@ If you don't already know, identify SR OS vs SR Linux first - it decides every l
 
 **Rule for any config / "how do I X" question (e.g. "how do I configure X on SR OS?"): do not answer from memory.** First ask the user for the software version (or confirm it from the device/config), then verify the exact paths, keywords, and syntax against the YANG models for *that* version before giving an answer. Paths are case-sensitive and version-dependent, so an answer that is not checked against the pinned models is a guess.
 
+The check is done when every path, keyword and enum value in your answer is found in the pinned models: the path in `paths.csv` (or the `.yang` files), the enum value in the `.yang` file. End the answer with one line that names the release and what you checked, for example `Checked against SR OS 25.10.R4 YANG: /configure/system/management-interface/configuration-mode`. Name in that line any part that the models do not hold, such as a `show` command, so the user knows it is not checked.
+
 If the user does not know the version, show them how to read it (references below) and wait. Use `latest` only when the user agrees to it, and state in the answer which release you checked.
 
 How to read the version:
