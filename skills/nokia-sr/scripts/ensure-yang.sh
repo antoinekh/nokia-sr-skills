@@ -23,8 +23,8 @@ matching GitHub release tarball only if missing. Prints the local YANG release
 directory on stdout (grep it recursively).
 
 With pyang on PATH, it also writes <release dir>/paths.csv once per release:
-one line per config and state leaf (path,flag,type,default), with list keys
-in the path and no module prefixes, e.g.
+one line per leaf (path,flag,type,default), with list keys in the path and no
+module prefixes; flag is rw (config), ro (state) or tools (SR Linux tools), e.g.
   /configure/router[router-name]/interface[interface-name]/admin-state,rw,...
 
 Arguments:
@@ -214,7 +214,9 @@ build_index() {
     echo "note: no paths.csv index for $dir: pyang is not installed (uv tool install pyang)" >&2
     return 0
   fi
+  local tmp="$index.tmp.$$" models="$index.models.$$"
   local -a search modules
+  remove_on_exit "$tmp" "$models"
   case $nos in
     sros)
       # pyang -p does not recurse, so each import dir is listed.
@@ -222,29 +224,40 @@ build_index() {
       modules=("$dir/YANG/nokia-combined/nokia-conf.yang" "$dir/YANG/nokia-combined/nokia-state.yang")
       ;;
     srlinux)
-      search=(-p "$(find "$dir/srlinux-yang-models" -type d | paste -sd:)")
-      mapfile -t modules < <(find "$dir/srlinux-yang-models/srl_nokia/models" -name '*.yang' | sort)
+      if ! command -v perl > /dev/null 2>&1; then
+        echo "warning: no paths.csv index for $dir: perl is not installed; grep the .yang files instead" >&2
+        keep_on_exit
+        return 0
+      fi
+      # pyang turns every feature on, so it drops each node under "not <feature>" (such as
+      # /system/sflow); a copy without if-feature keeps the nodes of every platform.
+      cp -r "$dir/srlinux-yang-models" "$models"
+      find "$models" -name '*.yang' -exec perl -0pi -e 's/^[ \t]*if-feature\b[^;]*;[ \t]*\n//mg' {} +
+      search=(-p "$(find "$models" -type d | paste -sd:)")
+      mapfile -t modules < <(find "$models/srl_nokia/models" -name '*.yang' | sort)
       ;;
   esac
   # pyang reads stdin when it gets no module, so it would wait forever.
   if (( ${#modules[@]} == 0 )); then
+    rm -rf "$models"
     echo "warning: no module to index in $dir; grep the .yang files instead" >&2
+    keep_on_exit
     return 0
   fi
   echo "note: building $index (once per release, up to a minute)" >&2
-  local tmp="$index.tmp.$$"
-  remove_on_exit "$tmp"
-  # Module prefixes come off the path column only, so a path reads like MD-CLI or gNMI while types keep theirs.
+  # SR Linux tools trees reuse the config root names (/system), so their flag must say tools
+  # before the module prefixes come off; prefixes go from the path column only, types keep theirs.
   if pyang "${search[@]}" -f flatten --flatten-keys-in-xpath --flatten-flag --flatten-type \
       --flatten-default --flatten-filter-keyword=leaf --flatten-filter-keyword=leaf-list \
       "${modules[@]}" 2> /dev/null \
-      | sed -E ':a; s#^([^,]*)/[A-Za-z0-9_.-]+:#\1/#; ta' > "$tmp" \
+      | sed -E 's#^(/srl_nokia-tools-[^,]*),[^,]*,#\1,tools,#; :a; s#^([^,]*)/[A-Za-z0-9_.-]+:#\1/#; ta' > "$tmp" \
       && (( $(wc -l < "$tmp") > 1 )); then
     mv "$tmp" "$index"
   else
     rm -f "$tmp"
     echo "warning: pyang could not build $index; grep the .yang files instead" >&2
   fi
+  rm -rf "$models"
   keep_on_exit
 }
 

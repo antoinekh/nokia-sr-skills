@@ -18,7 +18,7 @@ It prints the local YANG release directory on stdout. Cache location:
 
 ## Path index (`paths.csv`)
 
-When `pyang` is installed (`uv tool install pyang`), the script also writes `paths.csv` in the release directory, once per release. It has one line per config and state leaf, with the columns `path,flag,type,default`. The path holds the list keys and no module prefixes, so it reads like an MD-CLI or gNMI path. `flag` is `rw` for config and `ro` for state.
+When `pyang` is installed (`uv tool install pyang`), the script also writes `paths.csv` in the release directory, once per release. It has one line per leaf of the native models (SR OS `nokia-conf` and `nokia-state`; SR Linux `srl_nokia`; not OpenConfig), with the columns `path,flag,type,default`. The path holds the list keys and no module prefixes, so it reads like an MD-CLI or gNMI path. `flag` is `rw` for config, `ro` for state, and `tools` for an SR Linux tools leaf: its path reuses a config root such as `/system`, but it is a `tools` command in the CLI and the `tools` datastore in JSON-RPC.
 
 Look up a full path here first: a grep on the `.yang` files finds a leaf, but not its parents.
 
@@ -32,6 +32,7 @@ grep '^/system/information/version,' "$YANG/paths.csv"
 # /system/information/version,ro,string,
 ```
 
+- SR Linux: the index holds the nodes of every platform, because the script removes the `if-feature` statements before pyang reads the models. Before you use a node on a given platform, check its `if-feature` in the `.yang` file and the `# platform=` of the config (see `../srlinux/config-format.md`).
 - SR OS lines under `/configure/groups/group[name]/` repeat the tree for configuration groups. Add `| grep -v '^/configure/groups/'` unless you write groups.
 - The index has no enum values, ranges or descriptions. For those, grep the leaf in the `.yang` files (see `yang-tooling.md`).
 - Without `paths.csv` (no pyang, or pyang failed), use the grep recipes below.

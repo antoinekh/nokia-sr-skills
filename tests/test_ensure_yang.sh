@@ -277,6 +277,8 @@ set_repo frobnos; assert_eq "set_repo unknown nos returns 2" "$?" "2"
   assert_eq "index: path prefixes removed, type prefix kept" "$(sed -n 2p "$index")" \
     "/configure/router[router-name]/interface[interface-name]/admin-state,rw,nokia-types-sros:admin-state,enable"
   assert_eq "index: augment prefixes removed" "$(sed -n 3p "$index")" "/system/information/version,ro,string,"
+  assert_eq "index: SR Linux tools leaves flagged tools" "$(sed -n 4p "$index")" \
+    "/system/configuration/confirmed-accept/persist-id,tools,string,"
   grep -q -- "nokia-combined/nokia-conf.yang .*nokia-combined/nokia-state.yang" "$PYANG_STUB_LOG" \
     && pass "index: sros indexes the conf and state trees" \
     || fail "index: sros indexes the conf and state trees" "$(cat "$PYANG_STUB_LOG")" "conf and state modules" )
@@ -287,7 +289,15 @@ set_repo frobnos; assert_eq "set_repo unknown nos returns 2" "$?" "2"
                           || fail "index: srlinux builds paths.csv" "missing" "present"
   grep -q -- "srl_nokia/models/system/srl_nokia-system.yang" "$PYANG_STUB_LOG" \
     && pass "index: srlinux indexes the native modules" \
-    || fail "index: srlinux indexes the native modules" "$(cat "$PYANG_STUB_LOG")" "srl_nokia-system.yang" )
+    || fail "index: srlinux indexes the native modules" "$(cat "$PYANG_STUB_LOG")" "srl_nokia-system.yang"
+  grep -q -- "^if-feature in" "$PYANG_STUB_LOG" \
+    && fail "index: srlinux modules reach pyang without if-feature" "$(cat "$PYANG_STUB_LOG")" "no if-feature" \
+    || pass "index: srlinux modules reach pyang without if-feature"
+  assert_eq "index: srlinux cached models keep their if-feature" \
+    "$(grep -c 'if-feature' "$out/srlinux-yang-models/srl_nokia/models/system/srl_nokia-system.yang")" "2"
+  leftover=$(find "$out" -maxdepth 1 -name 'paths.csv.*' -print -quit)
+  [[ -z $leftover ]] && pass "index: srlinux model copy removed" \
+                     || fail "index: srlinux model copy removed" "$leftover" "none" )
 
 # index: a cached release without an index gets one, without a download
 ( make_e2e_sandbox

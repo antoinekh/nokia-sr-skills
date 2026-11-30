@@ -28,7 +28,9 @@ case "${TAR_STUB_NOS:-sros}" in
   srlinux)
     sub="$dir/srlinux-yang-models/srl_nokia/models/system"
     mkdir -p "$sub"
-    printf 'module srl_nokia-system { }\n' > "$sub/srl_nokia-system.yang"
+    # Both if-feature shapes of the real models: one line, and a statement split over lines.
+    printf 'module srl_nokia-system {\n  container system {\n    if-feature "not srl-feat:a";\n    if-feature\n      "srl-feat:b or\n       srl-feat:c";\n  }\n}\n' \
+      > "$sub/srl_nokia-system.yang"
     ;;
   *)
     sub="$dir/YANG/nokia-combined"

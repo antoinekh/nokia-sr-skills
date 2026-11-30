@@ -1,9 +1,14 @@
 #!/bin/bash
 # Fake pyang for offline tests. Prints a small flatten CSV whose paths carry module
 # prefixes, like the real pyang -f flatten --flatten-keys-in-xpath output.
-# Logs each invocation to $PYANG_STUB_LOG.
+# Logs each invocation to $PYANG_STUB_LOG, and each module file that still holds an if-feature.
 # $PYANG_STUB_MODE=fail exits 1 like a parse error; =empty prints the header only.
 printf '%s\n' "$*" >> "${PYANG_STUB_LOG:-/dev/null}"
+for arg in "$@"; do
+  if [[ -f $arg ]] && grep -q 'if-feature' "$arg"; then
+    printf 'if-feature in %s\n' "$arg" >> "${PYANG_STUB_LOG:-/dev/null}"
+  fi
+done
 
 case "${PYANG_STUB_MODE:-}" in
   fail)
@@ -18,4 +23,5 @@ esac
 echo "xpath,flag,type,default"
 echo "/nokia-conf:configure/router[router-name]/interface[interface-name]/admin-state,rw,nokia-types-sros:admin-state,enable"
 echo "/srl_nokia-system:system/srl_nokia-system-info:information/version,ro,string,"
+echo "/srl_nokia-tools-system:system/srl_nokia-tools-configuration:configuration/confirmed-accept/persist-id,rw,string,"
 exit 0

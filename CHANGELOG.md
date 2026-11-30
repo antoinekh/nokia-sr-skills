@@ -4,7 +4,7 @@
 
 ### Added
 
-- `ensure-yang.sh`: when `pyang` is installed, it writes `paths.csv` in the release directory, once per release: one line per config and state leaf (`path,flag,type,default`), with the list keys in the path and no module prefixes. A grep on the `.yang` files finds a leaf but not its parents, so the agent had to rebuild the path by hand. Without pyang, or when pyang fails, the script still returns the models and writes a note on stderr. Checked on SR OS 22.10.R1 and 26.3.R1 and SR Linux 25.10.3 and 26.3.1.
+- `ensure-yang.sh`: when `pyang` is installed, it writes `paths.csv` in the release directory, once per release: one line per leaf of the native models (SR OS `nokia-conf` and `nokia-state`, SR Linux `srl_nokia`), as `path,flag,type,default`, with the list keys in the path and no module prefixes. `flag` is `rw` (config), `ro` (state) or `tools` (SR Linux tools leaves, whose paths reuse config roots such as `/system`). For SR Linux, the script indexes a copy of the models without `if-feature`, because pyang turns every feature on and so drops the nodes under `not <feature>` (for example `/system/sflow`). A grep on the `.yang` files finds a leaf but not its parents, so the agent had to rebuild the path by hand. Without pyang, or when pyang fails, the script still returns the models, writes a message on stderr and writes no index. Checked with the script on SR OS 22.10.R1 and 26.3.R1 (one line for each `leaf` and `leaf-list` statement, 86,262 and 95,790 lines) and SR Linux 25.10.3 and 26.3.1 (13,365 and 13,986 lines; every native leaf name is in the index, except in groupings that no module uses); no path repeats and no path keeps a module prefix.
 
 ### Changed
 
