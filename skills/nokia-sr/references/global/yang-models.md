@@ -16,6 +16,8 @@ It prints the local YANG release directory on stdout. Cache location:
 1. `$NOKIA_SR_YANG_DIR` if set (explicit override)
 2. otherwise `${XDG_CACHE_HOME:-~/.cache}/nokia-sr/yang/<nos>/<version>`
 
+`ensure-yang.sh --list <sros|srlinux>` prints the version of each cached release, oldest first, and downloads nothing. When you choose the releases yourself, use a cached revision of each MAJOR.MINOR: it is ready at once.
+
 To find the release where a path changed, give several versions in one call. The script fetches up to 4 releases at the same time and prints one directory per line, in argument order. It exits 1 if one release fails, and still prints the others. Add `--no-index` to skip `paths.csv` when you only grep the `.yang` files: an SR OS release then takes about 4 s instead of up to 20 s. Check the newest and the oldest release first, and add releases between them only when the result differs:
 
 ```bash

@@ -546,6 +546,37 @@ done
                                                 || pass "no-index: cached release untouched"
   [[ -s $out/paths.csv ]] && pass "no-index: existing index kept" || fail "no-index: existing index kept" "removed" "kept" )
 
+# --list: cached releases only, oldest first; temp dirs and dirs without .yang are skipped
+( make_e2e_sandbox
+  cache="$HOME/.cache/nokia-sr/yang/sros"
+  for version in 26.3.R1 24.10.R10 24.10.R9 22.10.R1 25.10.R4.tmp.123; do
+    mkdir -p "$cache/$version/YANG"; printf 'module x { }\n' > "$cache/$version/YANG/x.yang"
+  done
+  mkdir -p "$cache/25.10.R1"
+  out=$(bash "$SUT" --list sros 2>/dev/null); rc=$?
+  assert_eq "list: exit 0" "$rc" "0"
+  assert_eq "list: cached releases, oldest first" "$out" \
+    "22.10.R1"$'\n'"24.10.R9"$'\n'"24.10.R10"$'\n'"26.3.R1"
+  [[ -s $CURL_STUB_LOG || -s $GNMIC_STUB_LOG ]] && fail "list: downloads and indexes nothing" "run" "nothing" \
+                                                || pass "list: downloads and indexes nothing" )
+
+# --list: an empty cache prints nothing; NOKIA_SR_YANG_DIR is the cache
+( make_e2e_sandbox
+  out=$(bash "$SUT" --list srlinux 2>/dev/null); rc=$?
+  assert_eq "list: empty cache exit 0" "$rc" "0"
+  assert_eq "list: empty cache prints nothing" "$out" ""
+  export NOKIA_SR_YANG_DIR="$SANDBOX/other"
+  mkdir -p "$NOKIA_SR_YANG_DIR/srlinux/25.10.3/srl_nokia"; printf 'module x { }\n' > "$NOKIA_SR_YANG_DIR/srlinux/25.10.3/srl_nokia/x.yang"
+  assert_eq "list: NOKIA_SR_YANG_DIR is listed" "$(bash "$SUT" --list srlinux 2>/dev/null)" "25.10.3" )
+
+# --list takes the nos only
+for list_args in "--list" "--list sros 25.10.R4" "--list frobnos"; do
+  ( make_e2e_sandbox
+    # shellcheck disable=SC2086  # one argument per word
+    bash "$SUT" $list_args > /dev/null 2>&1; rc=$?
+    assert_eq "list: exit 2 on '$list_args'" "$rc" "2" )
+done
+
 # an unknown option exits 2 with the usage
 ( make_e2e_sandbox; err=$(bash "$SUT" --frob sros 25.10.R4 2>&1 >/dev/null); rc=$?
   assert_eq "e2e: exit 2 on an unknown option" "$rc" "2"

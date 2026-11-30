@@ -23,6 +23,7 @@ fi
 usage() {
   cat << 'EOF'
 Usage: ensure-yang.sh [--no-index] <nos> <version>...
+       ensure-yang.sh --list <nos>
 
 Make Nokia SR YANG models available locally: check the cache and download the
 matching GitHub release tarball only if missing. Prints the local YANG release
@@ -44,6 +45,8 @@ Arguments:
 Options:
   --no-index  Do not build paths.csv: for a grep on the .yang files only. A release
               takes about 4 s instead of up to 20 s. An existing paths.csv is kept.
+  --list      Print the version of each release in the cache, oldest first, and exit.
+              Downloads nothing.
   -h, --help  Show this help and exit.
 
 Environment:
@@ -65,6 +68,7 @@ Examples:
   ensure-yang.sh srlinux 25.10.3
   ensure-yang.sh sros latest
   ensure-yang.sh --no-index sros 22.10.R1 24.10.R1 latest
+  ensure-yang.sh --list sros
 EOF
 }
 
@@ -343,6 +347,18 @@ build_index() {
   keep_on_exit
 }
 
+# list_cached <nos> -> prints the version of each release in the cache, oldest first.
+list_cached() {
+  local nos=$1 dir name CANON_VER REF
+  for dir in "$CACHE_DIR/$nos"/*/; do
+    name=$(basename "$dir")
+    # A temp dir of a running or interrupted fetch has a suffix after the version, so it is not a release.
+    if normalize_version "$nos" "$name" && [[ $CANON_VER == "$name" ]] && find_existing_yang "$nos" > /dev/null; then
+      printf '%s\n' "$CANON_VER"
+    fi
+  done | sort -V
+}
+
 # ensure_release <nos> <version> <yes|no> -> makes one release available from the cache or a download,
 # then builds its index if the third argument is yes. Prints nothing on stdout. Returns 1 if the models are not available.
 ensure_release() {
@@ -427,17 +443,22 @@ ensure_releases() {
 
 main() {
   set -euo pipefail
-  local index=yes arg
+  local index=yes list=no arg
   local -a args=()
   for arg in "$@"; do
     case $arg in
       -h|--help) usage; exit 0 ;;
       --no-index) index=no ;;
+      --list) list=yes ;;
       -*) echo "error: unknown option '$arg'" >&2; usage >&2; exit 2 ;;
       *) args+=("$arg") ;;
     esac
   done
-  if (( ${#args[@]} < 2 )); then
+  local -i min_args=2 max_args=0
+  if [[ $list == "yes" ]]; then
+    min_args=1 max_args=1
+  fi
+  if (( ${#args[@]} < min_args || (max_args > 0 && ${#args[@]} > max_args) )); then
     usage >&2
     exit 2
   fi
@@ -445,6 +466,12 @@ main() {
   if ! set_repo "$nos"; then
     echo "error: unknown nos '$nos' (expected 'sros' or 'srlinux')" >&2
     exit 2
+  fi
+
+  if [[ $list == "yes" ]]; then
+    resolve_cache_dir
+    list_cached "$nos"
+    exit 0
   fi
 
   local version latest="" rc

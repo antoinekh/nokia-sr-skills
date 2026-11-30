@@ -6,6 +6,7 @@
 
 - **Several releases in one call.** `ensure-yang.sh sros 22.10.R1 25.10.R4 latest` fetches and indexes up to 4 releases at the same time and prints one directory per line, in argument order. A release given twice is fetched once, and `latest` is resolved once. If one release fails, the script exits 1 and still prints the others. An interrupt stops every download and index build and leaves no temp files.
 - **`--no-index`.** It skips `paths.csv` when the agent only greps the `.yang` files: an SR OS release takes about 4 s instead of about 17 s, most of which is the gnmic index build. An existing `paths.csv` is kept.
+- **`--list <nos>`.** It prints the cached releases, oldest first, and downloads nothing. When the agent chooses the releases to compare, it uses a cached revision of each MAJOR.MINOR.
 
 ## v0.6.0 - 2026-11-30
 
