@@ -245,12 +245,12 @@ build_index() {
     return 0
   fi
   echo "note: building $index (once per release, up to a minute)" >&2
-  # SR Linux tools trees reuse the config root names (/system), so their flag must say tools
-  # before the module prefixes come off; prefixes go from the path column only, types keep theirs.
+  # pyang writes CSV with \r\n line ends. SR Linux tools trees reuse the config root names (/system),
+  # so their flag must say tools before the module prefixes come off the path column.
   if pyang "${search[@]}" -f flatten --flatten-keys-in-xpath --flatten-flag --flatten-type \
       --flatten-default --flatten-filter-keyword=leaf --flatten-filter-keyword=leaf-list \
       "${modules[@]}" 2> /dev/null \
-      | sed -E 's#^(/srl_nokia-tools-[^,]*),[^,]*,#\1,tools,#; :a; s#^([^,]*)/[A-Za-z0-9_.-]+:#\1/#; ta' > "$tmp" \
+      | sed -E 's#\r$##; s#^(/srl_nokia-tools-[^,]*),[^,]*,#\1,tools,#; :a; s#^([^,]*)/[A-Za-z0-9_.-]+:#\1/#; ta' > "$tmp" \
       && (( $(wc -l < "$tmp") > 1 )); then
     mv "$tmp" "$index"
   else
