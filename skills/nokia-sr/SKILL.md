@@ -1,6 +1,6 @@
 ---
 name: nokia-sr
-description: "Use when you need to inspect or operate a Nokia SR network OS - SR OS (SROS, 7750/7250/7950) or SR Linux (SRL) - and must look up how: telling the two NOSes apart, fetching the matching YANG models, finding the software release, understanding config formats (info / info flat, braced vs flat), or applying NETCONF / MD-CLI / gNMI behaviors. Also covers the srpls language server."
+description: "Nokia network operating systems (NOS): SR OS (SROS, TiMOS, MD-CLI, classic CLI, pySROS; 7750 SR, 7250 IXR, 7950 XRS) and SR Linux (SRL, sr_cli; 7220 IXR, 7250 IXR, 7730 SXR). Use for any task on them, even a task you think you know: answer a config or show question, write or review config, NETCONF or gNMI payloads and templates, read state, find the software release, fetch the YANG models, tell the two apart. Also the srpls language server."
 ---
 
 # Nokia SR (SR OS & SR Linux) router skill
