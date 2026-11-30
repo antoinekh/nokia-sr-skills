@@ -2,23 +2,24 @@
 
 ## Unreleased
 
+## v0.6.0 - 2026-11-30
+
 ### Added
 
-- `ensure-yang.sh`: with `pyang` installed, it writes `paths.csv` in the release directory, so one grep gives the full path of a leaf: one line per leaf, and per container with no leaf below it (`path,flag,type,default`), with the list keys and without module prefixes. `flag` is `rw`, `ro` or `tools` (SR Linux). Checked on SR OS 22.10.R1 and 26.3.R1, SR Linux 25.10.3 and 26.3.1.
+- **Path index.** `ensure-yang.sh` writes `paths.csv` next to the models, once per release, with gnmic 0.45.0 or newer (or Docker) and python3. One grep gives the full path of a leaf with its flag (`rw`, `ro`, SR Linux `tools`), type, default, enum values and `if-feature`, so the agent checks an answer without reading the `.yang` files. A build takes 9 to 18 s for SR OS and 2 to 4 s for SR Linux. pyang is not used for it: pyang 2.7.1 puts YANG `choice` names in its paths, which made about 11% of the SR OS paths wrong (fix proposed in mbj4668/pyang#960). Checked on SR OS 22.10.R1, 25.10.R4 and 26.3.R1, SR Linux 25.10.3 and 26.3.1.
+- **Checked answers.** Every config answer ends with one line that names the release and what was checked against its YANG models.
 
 ### Changed
 
-- `SKILL.md` step 2: the YANG check now has a done-state (every path, keyword and enum value in the answer is found in the pinned models), and the answer ends with one line that names the release and what was checked, or what the models do not hold.
-- `SKILL.md`: the introduction that repeated the description is gone. "Key reminders" is now "Before you act": short pointers to the rules in the references, not copies of them; the version and NOS rules stay only in steps 1 and 2.
-- `SKILL.md`, `detecting-nos.md` and SR OS `operate.md` state the rule to follow first ("answer from the YANG models of the device's release", "ask the user ... and wait", "take each `show` keyword from the device") in place of "do not answer from memory" and "do not guess".
-- `plugin.json`, `marketplace.json` and `package.json` share one description.
-- `SKILL.md` description: the skill now loads for any SR OS or SR Linux task, not only when the agent thinks it must look something up, so the "never answer from memory" rule reaches it. It also names config and template authoring, and the tokens that identify each NOS (TiMOS, MD-CLI, sr_cli, pySROS, platforms).
+- **The skill loads for any SR OS or SR Linux task**, not only when the agent thinks it must look something up, so the "answer from the models" rule always applies.
+- **Fewer tokens.** `SKILL.md` is about 830 tokens instead of 1,280. SR OS `operate.md` is split into `netconf.md` and `mdcli.md`: the agent loads about 1,270 or 770 tokens instead of 2,290.
+- **NOS detection is ranked** (proof, strong, hint), and the agent asks when the signals are missing or disagree.
 
 ### Fixed
 
-- SR Linux `config-format.md`: SR OS flat lines do not begin with `configure ...`. SR OS MD-CLI has no `set` command (`Unknown element - 'set'`), and its `info full-context` lines start with `/configure ...`. Checked on an SR-SIM 26.3.R1 node.
-- `SKILL.md` table and README: list SR OS `info full-context`, the flat form that is valid input from any context. Checked on an SR-SIM 26.3.R1 node.
-- `detecting-nos.md`: the NOS signals are ranked (proof, strong, hint), and the agent asks when only hints are present or signals of one level disagree. The file suffix is a hint: srpls takes the NOS from it alone. SR OS quotes string list keys only. Checked on SR-SIM 26.3.R1, SR Linux 26.3.2 and the srpls source.
+- NOS signals, checked on SR-SIM 26.3.R1 and SR Linux 26.3.2: SR OS quotes names, even digits, but not numbers, ports or SAPs; SR Linux quotes a name only when it holds a space; SR Linux `!!!` / `!!` annotation lines are a signal, but `//` and a single `!` are not comments; SR Linux `show version` pads `Software Version` with spaces.
+- SR OS config to paste is `info full-context` (`/configure ...` lines): MD-CLI has no `set` command.
+- SR Linux yanglint commands failed on the interface models; they now also load `srl_nokia-features.yang`.
 
 ## v0.5.0 - 2026-10-19
 
